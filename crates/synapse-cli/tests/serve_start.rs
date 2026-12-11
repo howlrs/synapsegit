@@ -72,6 +72,8 @@ fn starting_without_a_project_explains_the_next_step_and_still_fails() {
             r#"--archive-root "$HOME/SynapseGit/archives" --open"#,
             "turns on\nbackup export and restore",
             r#"--label "demo="#,
+            "Maintenance (管理) tab",
+            "use the same command each time you start",
             &format!("{program} --help"),
         ] {
             assert!(stderr.contains(phrase), "{program}: missing {phrase:?}");

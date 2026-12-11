@@ -189,8 +189,9 @@ v1.5.0 it prints, on stderr, what the application is for, that the project
 folder must exist and that an empty folder becomes a new project, an example
 command with `$HOME` left unexpanded that also sets `--archive-root` and
 `--open`, that `--archive-root` (an existing folder outside the project folder)
-turns on backup export and restore on the Maintenance page, how to add
-`--label`, and `--help` for all options. The exit status stays 1, so scripts and AI agents can
+turns on backup export and restore on the Maintenance (管理) tab, that the
+same command is needed on every start, how to add `--label`, and `--help` for
+all options. The exit status stays 1, so scripts and AI agents can
 still tell that no server started. A `--label` or `--import-root` without its
 `--project` keeps the one-line error
 `at least one --project key=path registration is required`.

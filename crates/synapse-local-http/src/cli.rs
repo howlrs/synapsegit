@@ -422,8 +422,9 @@ a SynapseGit project. For example:
 \"demo\" is the project's short name: lowercase letters, digits and hyphens,
 starting with a letter. Add --label \"demo=My mural\" to show another name.
 --archive-root, an existing folder outside the project folder, turns on
-backup export and restore on the Maintenance page; without it they are off.
+backup export and restore on the Maintenance (管理) tab; without it they are off.
 --open opens the address in your browser. Press Ctrl-C to stop the server.
+Projects are not saved yet, so use the same command each time you start.
 For all options, run: {program} --help
 "
     )
