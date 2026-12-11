@@ -19,8 +19,8 @@ milestone.
   once, so a review still waiting for a decision left `refs.sqlite3-wal` and
   `refs.sqlite3-shm` beside the repository, and `synapse present export` then
   failed with `read_only_source_busy` even though nothing was running. Open
-  requests now get up to 10 seconds to finish, and a second Ctrl-C or SIGTERM
-  ends that wait; before, one stalled request kept the server running after
+  requests now get up to 10 seconds to finish, and a second Ctrl-C, SIGTERM, or
+  SIGHUP ends that wait; before, one stalled request kept the server running after
   Ctrl-C and further Ctrl-C did nothing. Repository work that has already
   started always finishes before the repository is closed, and the server says
   when it is waiting. It also says how many reviews were still waiting for a
@@ -30,10 +30,11 @@ milestone.
   Closing the terminal now stops a server started with `nohup` as well; to
   keep one running, use `tmux`, `screen`, `setsid`, or a service manager.
   `kill -9` or a crash still cannot close the repository.
-- The `read_only_source_busy` message says what to do. Stop every SynapseGit
-  process that uses the repository. Files left beside `refs.sqlite3` can hold
-  committed changes, such as a review's proposal, so never delete them: copy
-  them with `refs.sqlite3` first, then follow "If export says the repository is
+- The `read_only_source_busy` message says what to do. Stop every program that
+  uses the repository's database: SynapseGit, SQLite tools, and a service
+  manager that could restart the server. Files left beside `refs.sqlite3` can
+  hold committed changes, such as a review's proposal, so never delete them:
+  keep those programs stopped, copy the files with `refs.sqlite3` first, then follow "If export says the repository is
   busy" in the Creator workflow, which says when `synapse fsck` may be run, how
   to check its result, and how to undo it. The error code is unchanged.
 

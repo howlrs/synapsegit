@@ -51,10 +51,13 @@ impl BlockingGates {
     /// later callers, fail with a retryable `service_unavailable` instead of
     /// starting; work that already holds its permits is unaffected.
     pub(crate) fn close(&self) {
+        // The overall gate first: a caller that already holds a project
+        // permit waits only there, and must not take an overall permit that
+        // is released while the project gates are being closed.
+        self.overall.close();
         for gate in self.projects.values() {
             gate.close();
         }
-        self.overall.close();
     }
 
     /// Whether repository work holds an overall permit.
@@ -313,6 +316,29 @@ mod tests {
         drop((first, second));
         assert!(queued.await.unwrap().is_ok());
         assert!(!gates.in_use());
+    }
+
+    #[tokio::test]
+    async fn a_caller_holding_its_project_permit_fails_when_an_overall_permit_frees_after_close() {
+        let gates = BlockingGates::new(["demo".to_owned()]);
+        let mut overall = Vec::new();
+        while gates.overall.available_permits() > 0 {
+            overall.push(gates.acquire(None).await.unwrap());
+        }
+        let waiting = tokio::spawn({
+            let gates = gates.clone();
+            async move { gates.acquire(Some("demo")).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(
+            !waiting.is_finished(),
+            "it holds the project permit and waits for an overall one"
+        );
+
+        gates.close();
+        overall.pop();
+        assert!(stopped(waiting.await.unwrap()));
+        assert_eq!(gates.overall.available_permits(), 1);
     }
 
     #[tokio::test]

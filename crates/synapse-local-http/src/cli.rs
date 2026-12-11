@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use synapse_local_service::{LocalService, ProjectRegistration};
 
@@ -22,7 +23,7 @@ pub async fn run_cli_as(
     version_program: &str,
     error_program: &str,
 ) -> ExitCode {
-    match run(args).await {
+    let status = match run(args).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(RunError::Help) => print_help(help_program, error_program),
         Err(RunError::Version) => print_version(version_program, error_program),
@@ -31,7 +32,9 @@ pub async fn run_cli_as(
             notice(format_args!("{error_program}: {error}"));
             ExitCode::from(1)
         }
-    }
+    };
+    flush_notices();
+    status
 }
 
 /// Handle command-line outcomes that never start the server.  Callers that
@@ -156,9 +159,22 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
     ));
 
     let blocking = application.blocking_gates();
-    let served = serve_until_stopped(listener, application.into_router(), &mut stop).await;
-    // Counted once open requests are done, so an upload that finished during
-    // the drain is included. Such reviews cannot be resumed after a restart.
+    let served =
+        serve_until_stopped(listener, application.into_router(), &mut stop, &blocking).await;
+    // Whatever ended serving, admit no new repository work (closing again is
+    // harmless). Work already admitted cannot be interrupted safely, and
+    // dropping the runtime would wait for it anyway, so wait here: a review
+    // that such work completes is then included in the count below.
+    blocking.close();
+    if blocking.in_use() {
+        notice(format_args!(
+            "Waiting for repository work in progress to finish."
+        ));
+        while blocking.in_use() {
+            tokio::time::sleep(SETTLE_POLL).await;
+        }
+    }
+    // Such reviews live only in this process and cannot be resumed later.
     match reviews.reviews_waiting_for_decision() {
         0 => {}
         1 => notice(format_args!(
@@ -170,25 +186,97 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
              after restarting, open each session and choose \"Review this proposal in a new session\"."
         )),
     }
-    // Whatever ended serving, admit no new repository work. Work that already
-    // started cannot be interrupted safely; the runtime waits for it when it
-    // is dropped.
-    blocking.close();
-    if blocking.in_use() {
-        notice(format_args!(
-            "Waiting for repository work in progress to finish."
-        ));
-    }
     served
 }
 
 /// How long a stop request lets open requests finish before closing them.
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
 
-/// Write one line to stderr, ignoring failure: after a terminal closes
-/// (SIGHUP), writes to it fail, and `eprintln!` would panic mid-shutdown.
+/// How often the stop path checks whether admitted repository work ended.
+const SETTLE_POLL: Duration = Duration::from_millis(50);
+
+/// Lines that may wait for stderr; later ones are dropped while it is full.
+const NOTICE_QUEUE: usize = 32;
+
+/// How long the process lets queued lines reach stderr before it exits.
+const NOTICE_FLUSH: Duration = Duration::from_secs(2);
+
+/// One thread writes the server's lines to stderr, so a stderr that blocks
+/// (a paused terminal, a pipe nobody reads) cannot stall startup or a stop.
+struct NoticeWriter {
+    lines: Mutex<Option<SyncSender<String>>>,
+    finished: Mutex<Option<Receiver<()>>>,
+}
+
+static NOTICES: OnceLock<Option<NoticeWriter>> = OnceLock::new();
+
+fn notice_writer() -> Option<&'static NoticeWriter> {
+    NOTICES
+        .get_or_init(|| {
+            let (lines, queue) = mpsc::sync_channel::<String>(NOTICE_QUEUE);
+            let (done, finished) = mpsc::channel::<()>();
+            std::thread::Builder::new()
+                .name("synapse-local-stderr".to_owned())
+                .spawn(move || {
+                    for line in queue {
+                        // After a terminal closes (SIGHUP) writes fail;
+                        // `eprintln!` would panic, so errors are ignored.
+                        let _ = writeln!(io::stderr().lock(), "{line}");
+                    }
+                    let _ = done.send(());
+                })
+                .ok()?;
+            Some(NoticeWriter {
+                lines: Mutex::new(Some(lines)),
+                finished: Mutex::new(Some(finished)),
+            })
+        })
+        .as_ref()
+}
+
+/// Queue one line for stderr without waiting for it to be written.
 fn notice(message: std::fmt::Arguments<'_>) {
-    let _ = writeln!(io::stderr().lock(), "{message}");
+    let line = message.to_string();
+    match notice_writer() {
+        Some(writer) => {
+            if let Some(lines) = writer
+                .lines
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+            {
+                let _ = lines.try_send(line);
+            }
+        }
+        // Without a writer thread, write directly and still ignore failure.
+        None => {
+            let _ = writeln!(io::stderr().lock(), "{line}");
+        }
+    }
+}
+
+/// Let queued lines reach stderr before the process exits, for at most
+/// [`NOTICE_FLUSH`], so a blocked stderr cannot hold the exit either.
+fn flush_notices() {
+    let Some(writer) = NOTICES.get().and_then(Option::as_ref) else {
+        return;
+    };
+    // Closing the queue ends the writer once it has written what it holds.
+    drop(
+        writer
+            .lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take(),
+    );
+    if let Some(finished) = writer
+        .finished
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+    {
+        let _ = finished.recv_timeout(NOTICE_FLUSH);
+    }
 }
 
 /// Serve until the first stop request, then stop accepting connections and
@@ -208,6 +296,7 @@ async fn serve_until_stopped(
     listener: tokio::net::TcpListener,
     router: axum::Router,
     stop: &mut StopSignals,
+    blocking: &crate::state::BlockingGates,
 ) -> Result<(), RunError> {
     let unexpected = |_| RunError::failure("the loopback HTTP server stopped unexpectedly");
     let (begin_drain, drain_requested) = tokio::sync::oneshot::channel::<()>();
@@ -227,13 +316,24 @@ async fn serve_until_stopped(
         "Stopping: waiting up to {} seconds for open requests. Press Ctrl-C again to stop waiting.",
         SHUTDOWN_DRAIN.as_secs()
     ));
-    tokio::select! {
-        finished = &mut server => finished.map_err(unexpected)?,
-        () = tokio::time::sleep(SHUTDOWN_DRAIN) => notice(format_args!(
+    let cut_short = tokio::select! {
+        finished = &mut server => {
+            finished.map_err(unexpected)?;
+            None
+        }
+        () = tokio::time::sleep(SHUTDOWN_DRAIN) => Some(false),
+        () = stop.recv() => Some(true),
+    };
+    // Close admission before anything else, so a queued operation cannot
+    // take a permit that work finishing right now releases.
+    blocking.close();
+    match cut_short {
+        None => {}
+        Some(false) => notice(format_args!(
             "Open requests did not finish within {} seconds; stopping without them.",
             SHUTDOWN_DRAIN.as_secs()
         )),
-        () = stop.recv() => notice(format_args!("Stopping without waiting for open requests.")),
+        Some(true) => notice(format_args!("Stopping without waiting for open requests.")),
     }
     Ok(())
 }

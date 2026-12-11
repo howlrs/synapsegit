@@ -161,7 +161,7 @@ not printed in the URL or accepted as a query parameter.
 On Linux and macOS, closing the terminal (SIGHUP) or SIGTERM, which
 `kill PID`, service managers, and test harnesses send, stops it the same way
 as Ctrl-C. It stops accepting connections and waits up to 10 seconds for open
-requests. A second Ctrl-C, SIGHUP, or SIGTERM ends that wait, but repository
+requests. A second Ctrl-C, SIGTERM, or SIGHUP ends that wait, but repository
 work that has already started always finishes first; the server prints a line
 while it waits for either. A review still waiting for a decision stays
 incomplete with its proposal saved, as on any restart, and the server prints
@@ -179,8 +179,11 @@ To keep it running after the terminal closes, run it inside `tmux` or
 `kill -9` (SIGKILL), a crash, or a power loss cannot close the repository, and
 `synapse present export` then refuses it with `read_only_source_busy`. Do not
 delete those files: they can hold committed Ref updates, such as a review's
-proposal. When they were left by this repository's own process, copy
-`refs.sqlite3` with every `refs.sqlite3-*` file to a safe place, then follow
+proposal. When they were left by this repository's own process, keep every
+program that uses the repository's database stopped (SynapseGit processes, any
+SQLite tool, and a service manager that could restart the server) through the
+copy, the `fsck`, and any undo. Copy `refs.sqlite3` with every
+`refs.sqlite3-*` file to a safe place, then follow
 [If export says the repository is busy](../../docs/creator_workflow.en.md#if-export-says-the-repository-is-busy)
 to run `synapse fsck <repo>` and check its result. If they came from copying
 or restoring files by hand, do not run `fsck`; the same section says what to

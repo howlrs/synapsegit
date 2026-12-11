@@ -112,7 +112,7 @@ copy後にsourceを再読して計算したSHA-256との一致を確認して、
 `refs.sqlite3-wal`／`refs.sqlite3-shm`／`refs.sqlite3-journal`の存在、またはcopy中のsource変更によるdigest不一致は
 `read_only_source_busy`でfail closedし、512 MiB超過は拒否する。LinuxとmacOSでは、`synapse serve`は
 Ctrl-C、ターミナルを閉じたとき（SIGHUP）、SIGTERMのいずれでもrepositoryを閉じてから終了するため、sidecarは
-残らない。処理中のrequestは最大10秒待つ。2回目のsignalでrequestの待ちは終わるが、すでに始まったrepositoryの
+残らない。処理中のrequestは最大10秒待つ。2回目のCtrl-C、SIGTERM、SIGHUPでrequestの待ちは終わるが、すでに始まったrepositoryの
 処理は必ず最後まで終える。sidecarはcommit済みのRef更新を含むことがあるため、手で削除しない。このrepository
 自身のprocessがSIGKILL、crash、停電で止まって残った場合だけ、`refs.sqlite3`とすべての`refs.sqlite3-*`を
 先に安全な場所へコピーしてから`synapse fsck <repo>`を一度実行し、`issues=0`と`synapse creator-list <repo>`の

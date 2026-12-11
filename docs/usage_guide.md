@@ -37,7 +37,7 @@ cargo +1.88.0 build --release --locked -p synapse-cli
 
 terminalに表示された`http://127.0.0.1:8787`をbrowserで開き、終了時はCtrl-Cを押す。LinuxとmacOSでは、
 terminalを閉じたときや、`kill`やservice managerが送るSIGTERMでも同じく、処理中のrequestを最大10秒待って
-repositoryを閉じてから終了する。2回目のCtrl-CかSIGTERMでrequestの待ちは終わるが、すでに始まった
+repositoryを閉じてから終了する。2回目のCtrl-C、SIGTERM、SIGHUP（terminalを閉じる）でrequestの待ちは終わるが、すでに始まった
 repositoryの処理は必ず最後まで終える。`nohup`で起動した場合もSIGHUPは停止の要求として扱うため、terminalを
 閉じると停止する。terminalを閉じた後も動かし続けるには、`tmux`や`screen`の中で起動するか、Linuxでは
 `setsid`で起動するか、service managerで動かす。hostは

@@ -451,21 +451,35 @@ impl LocalServer {
     }
 
     /// Start the server with a stderr pipe whose read end is already closed,
-    /// so even its startup lines cannot be written. Without stderr the origin
-    /// is unknown, so a free port is chosen first; a startup failure with
-    /// exit status 1, such as that port being taken meanwhile, is retried.
+    /// so even its startup lines cannot be written.
     fn start_with_closed_stderr(repository: &Path) -> Self {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        Self::start_on_free_port(repository, &writer)
+    }
+
+    /// Start the server with `stderr` as its standard error. Without readable
+    /// stderr the origin is unknown, so a free port is chosen first. A
+    /// startup failure with exit status 1, such as that port being taken
+    /// meanwhile, is retried; a panic (101) fails the test. The dashboard must
+    /// show this start's unique label, which proves the listener is ours.
+    fn start_on_free_port(repository: &Path, stderr: &std::io::PipeWriter) -> Self {
         let project = format!("demo={}", repository.display());
         for _ in 0..5 {
+            let label = format!(
+                "signal-test-{}-{}",
+                std::process::id(),
+                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+            );
             let port = std::net::TcpListener::bind("127.0.0.1:0")
                 .and_then(|listener| listener.local_addr())
                 .unwrap()
                 .port();
-            let (reader, writer) = std::io::pipe().unwrap();
-            drop(reader);
             let child = Command::new(binary())
-                .args(["serve", "--project", &project, "--port", &port.to_string()])
-                .stderr(writer)
+                .args(["serve", "--project", &project, "--label"])
+                .arg(format!("demo={label}"))
+                .args(["--port", &port.to_string()])
+                .stderr(stderr.try_clone().unwrap())
                 .spawn()
                 .unwrap();
             let mut server = Self {
@@ -477,14 +491,13 @@ impl LocalServer {
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {
                 if let Some(status) = server.child.try_wait().unwrap() {
-                    // A panic exits with 101; only a startup failure is retried.
                     assert_eq!(status.code(), Some(1), "server exited early: {status}");
                     break;
                 }
-                if TcpStream::connect(&server.address).is_ok() {
+                if dashboard_shows(&server.address, &label) {
                     return server;
                 }
-                assert!(Instant::now() < deadline, "server did not start listening");
+                assert!(Instant::now() < deadline, "server did not start serving");
                 thread::sleep(Duration::from_millis(50));
             }
         }
@@ -546,6 +559,21 @@ impl Drop for LocalServer {
     }
 }
 
+/// Whether the dashboard at `address` lists `label`, read with a short timeout.
+fn dashboard_shows(address: &str, label: &str) -> bool {
+    let Ok(mut stream) = TcpStream::connect(address) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let request = format!("GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut response = Vec::new();
+    let _ = stream.read_to_end(&mut response);
+    String::from_utf8_lossy(&response).contains(label)
+}
+
 fn connect(address: &str) -> TcpStream {
     let stream = TcpStream::connect(address).unwrap();
     stream
@@ -592,6 +620,18 @@ fn local_token(address: &str) -> String {
 /// One creator upload as the project page sends it: three text fields and
 /// three files as `multipart/form-data`. Returns the boundary and body.
 fn creator_upload(session: &str) -> (&'static str, Vec<u8>) {
+    creator_upload_with(
+        session,
+        [
+            b"signal test original",
+            b"signal test current",
+            b"signal test AI proposal",
+        ],
+    )
+}
+
+/// The same upload with the given original, current, and AI output bytes.
+fn creator_upload_with(session: &str, files: [&[u8]; 3]) -> (&'static str, Vec<u8>) {
     let boundary = "synapse-signal-test-boundary";
     let mut body = Vec::new();
     for (name, value) in [
@@ -607,11 +647,10 @@ fn creator_upload(session: &str) -> (&'static str, Vec<u8>) {
             .as_bytes(),
         );
     }
-    for (name, bytes) in [
-        ("original_image", b"signal test original".as_slice()),
-        ("current_image", b"signal test current".as_slice()),
-        ("ai_output", b"signal test AI proposal".as_slice()),
-    ] {
+    for (name, bytes) in ["original_image", "current_image", "ai_output"]
+        .into_iter()
+        .zip(files)
+    {
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; \
@@ -984,4 +1023,139 @@ fn a_stop_reports_reviews_still_waiting_for_a_decision() {
         }
         assert_eq!(present_sidecars(&repository), Vec::<&str>::new());
     }
+}
+
+/// Bytes that do not repeat, so the creator write costs what a photo would.
+fn pseudo_random_bytes(seed: u64, length: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..length)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect()
+}
+
+/// A creator write that is already running when a second signal cuts the
+/// drain cannot be interrupted safely: it finishes before the process exits,
+/// and the review it creates is counted among those left incomplete.
+#[test]
+fn a_write_running_at_the_cutoff_finishes_and_its_review_is_reported() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.join("repository");
+    Repository::open(&repository).unwrap();
+    let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+    // Large enough that the write takes seconds in a debug build.
+    let files = [1, 2, 3].map(|seed| pseudo_random_bytes(seed, 8 << 20));
+    let (boundary, body) = creator_upload_with(
+        "cutoff-write",
+        [
+            files[0].as_slice(),
+            files[1].as_slice(),
+            files[2].as_slice(),
+        ],
+    );
+    let head = creator_upload_head(
+        &server.address,
+        boundary,
+        body.len(),
+        "Connection: close\r\n",
+    );
+    let upload = thread::spawn({
+        let address = server.address.clone();
+        move || {
+            let mut stream = connect(&address);
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+            let mut response = Vec::new();
+            let _ = stream.read_to_end(&mut response);
+        }
+    });
+    // Objects reach the store only inside the blocking repository work, so
+    // the first stored file shows that the write has started.
+    let blobs = repository.join("cas/objects/blob");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while fs::read_dir(&blobs).map_or(true, |mut entries| entries.next().is_none()) {
+        assert!(Instant::now() < deadline, "the creator write did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    server.signal("-TERM");
+    server.wait_until_not_accepting();
+    server.signal("-TERM");
+    let status = server.wait_for_exit(Duration::from_secs(120));
+    upload.join().unwrap();
+    let stderr = server.stderr();
+    assert!(
+        status.success(),
+        "stop was not graceful: {status}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Stopping without waiting for open requests."),
+        "{stderr}"
+    );
+    let waiting = stderr
+        .find("Waiting for repository work in progress to finish.")
+        .unwrap_or_else(|| panic!("the cutoff did not find the write running:\n{stderr}"));
+    let reported = stderr
+        .find("1 review is still waiting for a decision.")
+        .unwrap_or_else(|| panic!("the finished review was not counted:\n{stderr}"));
+    assert!(waiting < reported, "{stderr}");
+    assert_closed_and_exportable(
+        "cutoff-write",
+        &repository,
+        "cutoff-write",
+        &temporary.join("bundle"),
+    );
+}
+
+/// A stderr that blocks, such as a paused terminal or a pipe nobody reads,
+/// must stall neither startup nor a stop.
+#[test]
+fn a_blocked_stderr_does_not_stall_startup_or_a_stop() {
+    use std::sync::atomic::AtomicUsize;
+
+    let temporary = TempDirectory::new();
+    let repository = temporary.join("repository");
+    Repository::open(&repository).unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    // Fill the pipe until a write blocks; the filler stays blocked until the
+    // read end closes at the end of the test.
+    let written = Arc::new(AtomicUsize::new(0));
+    let filler = thread::spawn({
+        let mut writer = writer.try_clone().unwrap();
+        let written = Arc::clone(&written);
+        move || {
+            while writer.write_all(&[b'x'; 1024]).is_ok() {
+                written.fetch_add(1024, Ordering::Relaxed);
+            }
+        }
+    });
+    let mut seen = 0;
+    loop {
+        thread::sleep(Duration::from_millis(200));
+        let now = written.load(Ordering::Relaxed);
+        if now > 0 && now == seen {
+            break;
+        }
+        seen = now;
+    }
+
+    let mut server = LocalServer::start_on_free_port(&repository, &writer);
+    drop(writer);
+    begin_pending_review(&server, &repository);
+    server.signal("-TERM");
+    // Exit waits at most two seconds for queued lines; the rest is slack.
+    let status = server.wait_for_exit(Duration::from_secs(15));
+    assert!(status.success(), "stop was not graceful: {status}");
+    assert_closed_and_exportable(
+        "blocked-stderr",
+        &repository,
+        REVIEW_SESSION,
+        &temporary.join("bundle"),
+    );
+    drop(reader);
+    filler.join().unwrap();
 }

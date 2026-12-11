@@ -449,8 +449,9 @@ fn busy_source_error_is_stable_and_does_not_echo_the_local_repository_path() {
     // says to stop every process, never delete them, copy them first, and
     // follow the guide that says when opening the repository is safe.
     for step in [
-        "stop every SynapseGit process",
+        "stop every program that uses the repository's database",
         "do not delete it",
+        "keep those programs stopped",
         "copy refs.sqlite3 and every refs.sqlite3-* file",
         "\"If export says the repository is busy\"",
     ] {
