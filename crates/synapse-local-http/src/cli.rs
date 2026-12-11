@@ -128,6 +128,7 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
         .with_import_roots(import_roots)
         .map_err(|error| RunError::failure(error.to_string()))?;
     let service = Arc::new(service);
+    let reviews = Arc::clone(&service);
 
     // The host is deliberately not configurable. Port zero is accepted only
     // as an OS-selected development port and is resolved before router setup.
@@ -156,6 +157,19 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
 
     let blocking = application.blocking_gates();
     let served = serve_until_stopped(listener, application.into_router(), &mut stop).await;
+    // Counted once open requests are done, so an upload that finished during
+    // the drain is included. Such reviews cannot be resumed after a restart.
+    match reviews.reviews_waiting_for_decision() {
+        0 => {}
+        1 => notice(format_args!(
+            "1 review is still waiting for a decision. It will be kept as incomplete; \
+             after restarting, open its session and choose \"Review this proposal in a new session\"."
+        )),
+        waiting => notice(format_args!(
+            "{waiting} reviews are still waiting for a decision. They will be kept as incomplete; \
+             after restarting, open each session and choose \"Review this proposal in a new session\"."
+        )),
+    }
     // Whatever ended serving, admit no new repository work. Work that already
     // started cannot be interrupted safely; the runtime waits for it when it
     // is dropped.

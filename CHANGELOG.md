@@ -23,7 +23,9 @@ milestone.
   ends that wait; before, one stalled request kept the server running after
   Ctrl-C and further Ctrl-C did nothing. Repository work that has already
   started always finishes before the repository is closed, and the server says
-  when it is waiting. A stop requested during startup takes effect once the
+  when it is waiting. It also says how many reviews were still waiting for a
+  decision; they stay incomplete, and after restarting each one can be reviewed
+  again in a new session. A stop requested during startup takes effect once the
   server has started, instead of interrupting the creation of a repository.
   Closing the terminal now stops a server started with `nohup` as well; to
   keep one running, use `tmux`, `screen`, `setsid`, or a service manager.

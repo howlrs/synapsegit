@@ -640,21 +640,21 @@ fn creator_upload_head(address: &str, boundary: &str, length: usize, extra: &str
 /// project page uses. The server retains a writable Ref database connection
 /// for the review until the process stops, so SQLite keeps its WAL sidecars.
 fn begin_pending_review(server: &LocalServer, repository: &Path) {
-    let (boundary, body) = creator_upload(REVIEW_SESSION);
-    let head = creator_upload_head(
-        &server.address,
-        boundary,
-        body.len(),
-        "Connection: close\r\n",
-    );
-    let (status, response) = http_exchange(&server.address, &head, &body);
-    assert_eq!(status, 201, "{response}");
+    begin_review(&server.address, REVIEW_SESSION);
     // Precondition: the retained review holds the database open, the state
     // an abrupt stop leaves behind.
     assert!(
         !present_sidecars(repository).is_empty(),
         "a pending review should hold the Ref database open"
     );
+}
+
+/// Begin one creator review through the project page's upload API.
+fn begin_review(address: &str, session: &str) {
+    let (boundary, body) = creator_upload(session);
+    let head = creator_upload_head(address, boundary, body.len(), "Connection: close\r\n");
+    let (status, response) = http_exchange(address, &head, &body);
+    assert_eq!(status, 201, "{response}");
 }
 
 /// Start a creator upload and return once its handler is reading the body:
@@ -747,10 +747,16 @@ fn stop_signals_close_the_ref_database_before_read_only_export() {
 
         server.signal(signal);
         let status = server.wait_for_exit(Duration::from_secs(20));
+        let stderr = server.stderr();
         assert!(
             status.success(),
-            "{case}: stop was not graceful: {status}\n{}",
-            server.stderr()
+            "{case}: stop was not graceful: {status}\n{stderr}"
+        );
+        assert!(
+            stderr.contains(
+                "1 review is still waiting for a decision. It will be kept as incomplete"
+            ),
+            "{case}: {stderr}"
         );
         assert_closed_and_exportable(
             case,
@@ -788,6 +794,11 @@ fn an_upload_in_progress_finishes_after_a_stop_request() {
         "{stderr}"
     );
     assert!(!stderr.contains("did not finish"), "{stderr}");
+    // The review that became ready during the drain is reported too.
+    assert!(
+        stderr.contains("1 review is still waiting for a decision."),
+        "{stderr}"
+    );
     assert_closed_and_exportable(
         "late-upload",
         &repository,
@@ -936,5 +947,41 @@ fn a_stop_after_stderr_is_gone_is_still_graceful() {
             REVIEW_SESSION,
             &temporary.join(format!("{case}-bundle")),
         );
+    }
+}
+
+/// Reviews waiting for a decision live only in the running process, so a
+/// stop says how many become incomplete and how to pick them up again.
+#[test]
+fn a_stop_reports_reviews_still_waiting_for_a_decision() {
+    let temporary = TempDirectory::new();
+    for waiting in [0, 2] {
+        let repository = temporary.join(format!("waiting-{waiting}-repository"));
+        Repository::open(&repository).unwrap();
+        let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+        for index in 0..waiting {
+            begin_review(&server.address, &format!("waiting-{index}"));
+        }
+
+        server.signal("-TERM");
+        let status = server.wait_for_exit(Duration::from_secs(20));
+        let stderr = server.stderr();
+        assert!(
+            status.success(),
+            "stop was not graceful: {status}\n{stderr}"
+        );
+        assert!(stderr.contains("Stopping: waiting up to"), "{stderr}");
+        if waiting == 0 {
+            assert!(!stderr.contains("waiting for a decision"), "{stderr}");
+        } else {
+            assert!(
+                stderr.contains(
+                    "2 reviews are still waiting for a decision. They will be kept as incomplete; \
+                     after restarting, open each session and choose \"Review this proposal in a new session\"."
+                ),
+                "{stderr}"
+            );
+        }
+        assert_eq!(present_sidecars(&repository), Vec::<&str>::new());
     }
 }

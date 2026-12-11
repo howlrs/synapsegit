@@ -164,8 +164,11 @@ as Ctrl-C. It stops accepting connections and waits up to 10 seconds for open
 requests. A second Ctrl-C, SIGHUP, or SIGTERM ends that wait, but repository
 work that has already started always finishes first; the server prints a line
 while it waits for either. A review still waiting for a decision stays
-incomplete with its proposal saved, as on any restart, and the repository is
-closed, so no `refs.sqlite3-wal` or `refs.sqlite3-shm` remains. A stop
+incomplete with its proposal saved, as on any restart, and the server prints
+how many there were: after restarting, open each such session and choose
+**この提案を新しいセッションでレビューする** (Review this proposal in a new
+session). The repository is closed, so no `refs.sqlite3-wal` or
+`refs.sqlite3-shm` remains. A stop
 requested while the server is starting takes effect once it has started.
 
 SIGHUP is a stop request even when the server was started with `nohup`, so

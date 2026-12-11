@@ -863,6 +863,17 @@ impl LocalService {
         HealthResponse::new(server_instance)
     }
 
+    /// How many creator reviews this process holds ready for a decision,
+    /// across all projects. Reviews are process-local: when the process
+    /// stops, each such session stays incomplete with its proposal saved.
+    pub fn reviews_waiting_for_decision(&self) -> usize {
+        lock_registry(&self.pending)
+            .entries
+            .values()
+            .filter(|entry| matches!(entry.state, PendingEntryState::Ready(_)))
+            .count()
+    }
+
     pub fn list_projects(&self) -> ProjectList {
         ProjectList {
             projects: self
