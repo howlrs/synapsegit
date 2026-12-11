@@ -176,8 +176,9 @@ test("English shows a next step when the local server cannot be reached", async 
   await fsck.locator('[name="confirm_project_key"]').fill("complete");
   page.once("dialog", (dialog) => dialog.accept());
   await fsck.getByRole("button", { name: "Check integrity (read-only)", exact: true }).click();
-  await expect(fsck.locator("[data-synapse-status]")).toHaveText("Cannot reach SynapseGit Local. Check that the server is running, then reload the page.");
+  await expect(fsck.locator("[data-synapse-status]")).toHaveText("Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page.");
   await expect(fsck.getByRole("button", { name: "Check integrity (read-only)", exact: true })).toBeEnabled();
+  await expect(fsck.locator('[name="confirm_project_key"]')).toHaveValue("complete");
 });
 
 archiveTest("English maintenance requires exact keys and an explicit empty-target acknowledgement", async ({ page, app }) => {

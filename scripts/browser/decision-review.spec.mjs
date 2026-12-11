@@ -124,12 +124,18 @@ test("an unreachable local server gets a Japanese next step instead of browser w
   page.once("dialog", (dialog) => dialog.accept());
   await page.getByRole("button", { name: "採用", exact: true }).click();
   const status = page.locator("[data-synapse-status]");
-  await expect(status).toHaveText("SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。");
+  // A decision may already be recorded, and reloading would discard the rationale.
+  await expect(status).toHaveText("SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。");
   await expect(status).toHaveAttribute("data-tone", "error");
   await expect(rationale(page)).toBeEnabled();
   await expect(rationale(page)).toHaveValue("接続できない時も残す理由");
   for (const name of ["採用", "不採用", "保留"]) await expect(page.getByRole("button", { name, exact: true })).toBeEnabled();
   await expect(recorded(page)).toHaveCount(0);
+
+  // A failed read, here an image, still says to reload.
+  await page.route("**/api/v1/**", (route) => route.request().method() === "GET" ? route.abort("connectionrefused") : route.continue());
+  await page.reload();
+  await expect(page.locator("[data-synapse-image-status]").first()).toHaveText("SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。");
 });
 
 test("empty rationale has an explicit completed state and completed summary works without JavaScript", async ({ page, app, browser }) => {

@@ -50,6 +50,7 @@ const MESSAGE_ENTRIES = [
   ["error.http", "ローカルアプリケーションがHTTP {status}を返しました。", "The local application returned HTTP {status}."],
   ["error.cancelled", "要求を取り消しました。", "Request cancelled."],
   ["error.network", "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。", "Cannot reach SynapseGit Local. Check that the server is running, then reload the page."],
+  ["error.networkWrite", "SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。", "Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page."],
   ["error.unexpected", "ローカルアプリケーションは要求を完了できませんでした。", "The local application could not complete the request."],
   ["error.code.project_not_found", "プロジェクトが見つかりません。", "The project was not found."],
   ["error.code.creator_session_not_found", "セッションが見つかりません。", "The session was not found."],
@@ -244,11 +245,13 @@ export class SynapseApiError extends Error {
  * A request that ended without any HTTP response, for example because the
  * local server stopped. It stays a TypeError like the browser's own fetch
  * failure, but carries a localized next step instead of browser wording such
- * as "Failed to fetch".
+ * as "Failed to fetch". A change may already have taken effect before the
+ * connection was lost, and its page still holds the input, so a write is told
+ * to check before retrying instead of to reload.
  */
 export class SynapseNetworkError extends TypeError {
-  constructor(cause) {
-    super(t("error.network"), { cause });
+  constructor(cause, write = false) {
+    super(t(write ? "error.networkWrite" : "error.network"), { cause });
     this.name = "SynapseNetworkError";
   }
 }
@@ -314,7 +317,9 @@ export function apiFetch(input, init = {}) {
     headers.set("Accept", "application/json, application/problem+json");
   }
 
-  return window.fetch(request ? new Request(url, request) : url, {
+  // Build the request first: invalid input, such as a GET with a body, throws
+  // its own error here and is never reported as a lost connection.
+  const prepared = new Request(request ? new Request(url, request) : url, {
     ...init,
     headers,
     cache: "no-store",
@@ -322,11 +327,14 @@ export function apiFetch(input, init = {}) {
     mode: "same-origin",
     redirect: "error",
     referrerPolicy: "no-referrer",
-  }).catch((error) => {
-    // fetch rejects with a TypeError only when no HTTP response arrived (the
-    // API never redirects). HTTP problems resolve and keep their own
-    // handling; a cancelled request keeps its AbortError.
-    throw error instanceof TypeError ? new SynapseNetworkError(error) : error;
+  });
+  return window.fetch(prepared).catch((error) => {
+    // A cancelled request rejects with its signal's reason, whatever it is.
+    if (prepared.signal.aborted) throw prepared.signal.reason;
+    // Otherwise a TypeError means no HTTP response arrived (the API never
+    // redirects). HTTP problems resolve and keep their own handling.
+    if (!(error instanceof TypeError)) throw error;
+    throw new SynapseNetworkError(error, prepared.method !== "GET" && prepared.method !== "HEAD");
   });
 }
 
@@ -1025,16 +1033,19 @@ export function enhanceCreatorUploads(root = document) {
     };
     // A file input stays invalid while its location check runs. Native
     // validation alone made an early click look ignored, so the submit
-    // control is disabled and the form status says why until every check ends.
-    // Only the transition is applied, and ending it restores what was there.
+    // control is disabled and a live region beside it says why until every
+    // check ends. That region is the check's own, so a submission result in
+    // the form status stays as it was. Only the transition is applied, and
+    // ending it restores each button's earlier state.
+    const checkStatus = form.querySelector("[data-creator-check-status]");
     let checkingShown = false;
     const disabledBeforeCheck = new Map();
     const syncChecking = () => {
       const checking = fields.some((field) => states.get(field.input)?.checking === true);
       if (checking === checkingShown) return;
       checkingShown = checking;
-      // While a request is pending, setBusy owns the controls and the status;
-      // record the state it will restore instead of changing them now.
+      // While a request is pending, setBusy owns the controls; record the
+      // state it will restore instead of changing them now.
       const busy = form.getAttribute("aria-busy") === "true";
       for (const button of form.querySelectorAll("[data-synapse-submit]")) {
         const current = busy ? CONTROL_DISABLED_STATE.get(button) ?? button.disabled : button.disabled;
@@ -1044,10 +1055,10 @@ export function enhanceCreatorUploads(root = document) {
         if (busy) CONTROL_DISABLED_STATE.set(button, next);
         else button.disabled = next;
       }
-      if (busy) return;
-      const message = t("upload.locationChecking");
-      if (checking) setStatus(form, message, null);
-      else if (statusElement(form)?.textContent === message) setStatus(form, "", null);
+      if (checkStatus instanceof HTMLElement) {
+        checkStatus.textContent = checking ? t("upload.locationChecking") : "";
+        checkStatus.hidden = !checking;
+      }
     };
     const update = async (field) => {
       if (!active) return;

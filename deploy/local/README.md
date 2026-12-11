@@ -222,8 +222,9 @@ name limit. Oversized text or a file larger than 64 MiB gets immediate inline
 feedback and blocks submission until corrected. The existing server and
 multipart limits still apply independently. In a current source build, while
 a selected file's location metadata is being checked, the create button is
-disabled and the form status says so; it is enabled again when every selected
-file has been checked, and nothing is submitted automatically.
+disabled and a note beside it says so; it is enabled again when every selected
+file has been checked, and nothing is submitted automatically. A message from
+an earlier submission stays in place meanwhile.
 
 Preview eligibility uses a short PNG/JPEG/GIF/WebP signature check followed
 by browser decoding, not the filename or browser-supplied MIME type. SVG,
@@ -237,7 +238,10 @@ are disabled while the request is pending. A failed request restores those
 controls and preserves the selection; it is not retried automatically. In a
 current source build, a request that gets no response at all, for example
 because the server stopped, says in the page language that SynapseGit Local
-cannot be reached, instead of the browser's own error text.
+cannot be reached, instead of the browser's own error text. After a change
+such as this import or a decision, it asks you to check whether the change
+took effect before trying again, and the input stays on the page; after a
+read, such as loading an image, it asks you to reload.
 Replacing or clearing a file, resetting the form, or leaving the page releases
 its preview URL. This preflight UI requires JavaScript and is included in the
 tagged v1.5.0 binary.
@@ -357,8 +361,10 @@ mkdir -p "$HOME/SynapseGit/archives"
 ```
 
 Open the source project and export a new archive through its Archive export
-card. At the dashboard archive listing, manually copy a `valid` archive slug;
-the restore page does not populate or choose it for you. Open the `restore`
+card. At the dashboard archive listing, manually copy the slug of an archive
+whose state badge reads 目録は正常 in the Japanese interface or `valid` in the
+English one (`valid` is the state value in the archive API); the restore page
+does not populate or choose it for you. Open the `restore`
 project. If it shows Refs or reflog entries, do not use it: initialize and
 register another empty target. Otherwise enter that slug, type `restore` as the
 target key, check the empty-target confirmation, accept the browser prompt, and

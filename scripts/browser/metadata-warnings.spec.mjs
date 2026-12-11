@@ -84,7 +84,7 @@ test("a pending metadata preflight disables the proposal button and says why unt
   for (const name of ["original_image","current_image","ai_output"]) await page.locator(`[name="${name}"]`).setInputFiles(file(`${name}.jpg`,jpeg(true)));
   await expect.poll(() => page.evaluate(() => window.releaseMetadataReads.length)).toBe(3);
   const submit = page.getByRole("button", { name: "提案を作成" });
-  const status = page.locator("form[data-synapse-creator-upload] [data-synapse-status]");
+  const status = page.locator("form[data-synapse-creator-upload] [data-creator-check-status]");
   const checking = "位置情報を確認しています。検査が終わってから送信してください。";
   await expect(submit).toBeDisabled();
   await expect(status).toBeVisible();
@@ -123,15 +123,15 @@ async function holdMetadataReads(page) {
 const heldReads = (page) => page.evaluate(() => window.metadataReads.length);
 const uploadForm = (page) => page.locator("form[data-synapse-creator-upload]");
 const uploadSubmit = (page) => uploadForm(page).locator("[data-synapse-submit]");
-const uploadStatus = (page) => uploadForm(page).locator("[data-synapse-status]");
+const checkStatus = (page) => uploadForm(page).locator("[data-creator-check-status]");
 const checkingMessage = "位置情報を確認しています。検査が終わってから送信してください。";
 async function expectChecking(page) {
   await expect(uploadSubmit(page)).toBeDisabled();
-  await expect(uploadStatus(page)).toHaveText(checkingMessage);
+  await expect(checkStatus(page)).toHaveText(checkingMessage);
 }
 async function expectReady(page) {
   await expect(uploadSubmit(page)).toBeEnabled();
-  await expect(uploadStatus(page)).toBeHidden();
+  await expect(checkStatus(page)).toBeHidden();
 }
 
 test("clearing, replacing, or resetting a file while its check is pending never leaves the button disabled", async ({ page, app }) => {
@@ -171,7 +171,7 @@ test("clearing, replacing, or resetting a file while its check is pending never 
   await expect(page.locator("[data-creator-file-summary]")).toContainText("0 / 3");
 });
 
-test("a failed metadata read ends the pending state, and a check restores only what it changed", async ({ page, app }) => {
+test("a failed metadata read ends the pending state, and a check keeps a disabled state it did not set", async ({ page, app }) => {
   await page.goto(`${app.origin}/projects/reviews/import`);
   await holdMetadataReads(page);
   await page.locator('[name="original_image"]').setInputFiles(file("unreadable.jpg", jpeg(false)));
@@ -182,16 +182,43 @@ test("a failed metadata read ends the pending state, and a check restores only w
   await expect(page.locator('[name="original_image"]')).toHaveAttribute("aria-invalid", "false");
   await expect(page.locator("[data-creator-file]").first().locator("[data-creator-metadata-warning]")).toContainText("確認しきれ");
 
-  // A disabled state and a status message that the check did not set survive it.
   await uploadSubmit(page).evaluate((button) => { button.disabled = true; });
   await page.locator('[name="current_image"]').setInputFiles(file("current.jpg", jpeg(false)));
   await expect.poll(() => heldReads(page)).toBe(2);
-  await expect(uploadStatus(page)).toHaveText(checkingMessage);
-  await uploadStatus(page).evaluate((status) => { status.textContent = "Unrelated status"; });
+  await expect(checkStatus(page)).toHaveText(checkingMessage);
   await page.evaluate(async () => { await window.metadataReads[1].release(); });
   await expect(page.locator('[name="current_image"]')).toHaveAttribute("aria-invalid", "false");
-  await expect(uploadStatus(page)).toHaveText("Unrelated status");
+  await expect(checkStatus(page)).toBeHidden();
   await expect(uploadSubmit(page)).toBeDisabled();
+});
+
+test("a submission error stays visible while a replaced file is checked, and the input is kept", async ({ page, app }) => {
+  await page.goto(`${app.origin}/projects/reviews/import`);
+  await page.locator('[name="session"]').fill("offline-import");
+  await page.locator('[name="creator_name"]').fill("Offline creator");
+  await page.locator('[name="subject_label"]').fill("Offline subject");
+  for (const [name, image] of [["original_image", original], ["current_image", current], ["ai_output", output]]) {
+    await page.locator(`[name="${name}"]`).setInputFiles(image);
+  }
+  await waitForCreatorUploadReady(page);
+  await page.route("**/api/v1/projects/reviews/creator-sessions", (route) => route.abort("connectionrefused"));
+  await uploadSubmit(page).click();
+  const failure = "SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。";
+  const formStatus = uploadForm(page).locator("[data-synapse-status]");
+  await expect(formStatus).toHaveText(failure);
+  await expect(formStatus).toHaveAttribute("data-tone", "error");
+  await expect(page.locator('[name="creator_name"]')).toHaveValue("Offline creator");
+  await expect(page.locator("[data-creator-file-summary]")).toContainText("3 / 3");
+  await expect(page.locator("[data-creator-preview]:visible")).toHaveCount(3);
+
+  await holdMetadataReads(page);
+  await page.locator('[name="ai_output"]').setInputFiles(file("replacement.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(1);
+  await expectChecking(page);
+  await expect(formStatus).toHaveText(failure);
+  await page.evaluate(async () => { await window.metadataReads[0].release(); });
+  await expectReady(page);
+  await expect(formStatus).toHaveText(failure);
 });
 
 test("the derive form disables its button while the new candidate's check is pending", async ({ page, app }) => {
