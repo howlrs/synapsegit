@@ -27,7 +27,8 @@ pub async fn run_cli_as(
         Err(RunError::Help) => print_help(help_program, error_program),
         Err(RunError::Version) => print_version(version_program, error_program),
         Err(RunError::Failure(error)) => {
-            eprintln!("{error_program}: {error}");
+            // A stop request during startup may follow a closed terminal.
+            notice(format_args!("{error_program}: {error}"));
             ExitCode::from(1)
         }
     }
@@ -143,20 +144,28 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
     }
     let application = build_local_application(service, address.port())
         .map_err(|error| RunError::failure(error.to_string()))?;
-    eprintln!("SynapseGit Local is available at {}", application.origin());
-    eprintln!("Press Ctrl-C to stop. No network sharing is enabled.");
+    // The handlers are installed, so a terminal closed during startup has
+    // not ended the process; these writes must not panic on it.
+    notice(format_args!(
+        "SynapseGit Local is available at {}",
+        application.origin()
+    ));
+    notice(format_args!(
+        "Press Ctrl-C to stop. No network sharing is enabled."
+    ));
 
     let blocking = application.blocking_gates();
-    serve_until_stopped(listener, application.into_router(), &mut stop).await?;
-    // Admit no new repository work. Work that already started cannot be
-    // interrupted safely, and the runtime waits for it when it is dropped.
+    let served = serve_until_stopped(listener, application.into_router(), &mut stop).await;
+    // Whatever ended serving, admit no new repository work. Work that already
+    // started cannot be interrupted safely; the runtime waits for it when it
+    // is dropped.
     blocking.close();
     if blocking.in_use() {
         notice(format_args!(
             "Waiting for repository work in progress to finish."
         ));
     }
-    Ok(())
+    served
 }
 
 /// How long a stop request lets open requests finish before closing them.

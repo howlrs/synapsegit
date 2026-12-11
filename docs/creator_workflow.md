@@ -200,7 +200,9 @@ completeな派生セッションを含む全件exportも失敗し、bundle出力
 2. SynapseGit processがどれもrepositoryを使っていないのにファイルが残っていたら、由来を確かめる。続けてよいのは、このrepository自身のSynapseGit processが`kill -9`、クラッシュ、停電で突然止まった場合だけ。
 3. `refs.sqlite3`と、すべての`refs.sqlite3-*`ファイルを一緒に安全な場所へコピーする。
 4. `synapse fsck <repo>`を一度実行する。repositoryを通常どおり開いて閉じるので、SQLiteがcommit済みの変更を`refs.sqlite3`へ移すか、`refs.sqlite3-journal`に残った未完了の変更を取り消して、ファイルを削除する。`fsck`はrepositoryを作らないので、pathを打ち間違えても`repository_not_found`で止まる。
-5. 結果を確かめる。`fsck`が`issues=0`を報告し、`synapse creator-list <repo>`が期待どおりのセッションを表示すること。判断待ちだったレビューは未完了（incomplete）として表示される。どちらかが違えば、そこで止める。手順3のコピーで`refs.sqlite3`と`refs.sqlite3-*`ファイルを置き換えて、元のとおりに戻す。そのうえで`synapse export`のarchiveから新しいrepositoryへ`synapse restore`で復元するか、助けを求める。この場合、`fsck`が示す`synapse repair`のヒントは当てはまらない。
+5. 結果を次の順に確かめる。`fsck`が失敗するか`issues=0`を表示しなければ、そこで止め、repositoryに対して他に何も実行しない。`issues=0`のときだけ`synapse creator-list <repo>`を実行する。期待どおりのセッションが表示されること。判断待ちだったレビューは未完了（incomplete）として表示される。そうでなければ、そこで止める。
+
+   どちらかの確認で止めたら、保存したファイルを戻す。まず、いまrepositoryにある`refs.sqlite3`とすべての`refs.sqlite3-*`ファイルを削除する。次に、手順3で保存した`refs.sqlite3`と`refs.sqlite3-*`ファイルを、移動ではなくコピーで戻す。保存したコピーはそのまま残り、古いdatabaseの隣に新しいファイルも残らない。そのうえで`synapse export`のarchiveから新しいrepositoryへ`synapse restore`で復元するか、助けを求める。この場合、`fsck`が示す`synapse repair`のヒントは当てはまらない。
 6. exportをやり直す。
 
 手作業でrepositoryをコピー・復元したときのファイル（別のコピーから持ってきた`refs.sqlite3-wal`など）なら、`fsck`を実行しないでください。SQLiteはそのファイルをエラーなしにこのdatabaseへ適用し、Refを置き換えてしまいます。代わりに、[記録が壊れたときに元へ戻す](#記録が壊れたときに元へ戻す)の壊れた`refs.sqlite3`と同じく、`synapse export`のarchiveから新しいrepositoryへ`synapse restore`します。

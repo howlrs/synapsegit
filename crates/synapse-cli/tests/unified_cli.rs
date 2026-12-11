@@ -391,6 +391,21 @@ struct LocalServer {
 
 impl LocalServer {
     fn start(program: &Path, prefix: Option<&str>, repository: &Path) -> Self {
+        Self::start_with(program, prefix, repository, false)
+    }
+
+    /// Start the server, read its origin, then close the read end of its
+    /// stderr pipe so every later write to stderr fails.
+    fn start_then_close_stderr(repository: &Path) -> Self {
+        Self::start_with(&binary(), Some("serve"), repository, true)
+    }
+
+    fn start_with(
+        program: &Path,
+        prefix: Option<&str>,
+        repository: &Path,
+        close_stderr_after_origin: bool,
+    ) -> Self {
         let project = format!("demo={}", repository.display());
         let mut child = Command::new(program)
             .args(prefix)
@@ -407,6 +422,10 @@ impl LocalServer {
                 let Ok(line) = line else { break };
                 if let Some(origin) = line.strip_prefix("SynapseGit Local is available at ") {
                     let _ = origin_sender.send(origin.to_owned());
+                    if close_stderr_after_origin {
+                        // Dropping the reader closes the only read end.
+                        break;
+                    }
                 }
                 let mut log = reader_log.lock().unwrap();
                 log.push_str(&line);
@@ -429,6 +448,47 @@ impl LocalServer {
             });
         server.address = origin.strip_prefix("http://").unwrap().to_owned();
         server
+    }
+
+    /// Start the server with a stderr pipe whose read end is already closed,
+    /// so even its startup lines cannot be written. Without stderr the origin
+    /// is unknown, so a free port is chosen first; a startup failure with
+    /// exit status 1, such as that port being taken meanwhile, is retried.
+    fn start_with_closed_stderr(repository: &Path) -> Self {
+        let project = format!("demo={}", repository.display());
+        for _ in 0..5 {
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .and_then(|listener| listener.local_addr())
+                .unwrap()
+                .port();
+            let (reader, writer) = std::io::pipe().unwrap();
+            drop(reader);
+            let child = Command::new(binary())
+                .args(["serve", "--project", &project, "--port", &port.to_string()])
+                .stderr(writer)
+                .spawn()
+                .unwrap();
+            let mut server = Self {
+                child,
+                address: format!("127.0.0.1:{port}"),
+                stderr: Arc::new(Mutex::new(String::new())),
+                reader: None,
+            };
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(status) = server.child.try_wait().unwrap() {
+                    // A panic exits with 101; only a startup failure is retried.
+                    assert_eq!(status.code(), Some(1), "server exited early: {status}");
+                    break;
+                }
+                if TcpStream::connect(&server.address).is_ok() {
+                    return server;
+                }
+                assert!(Instant::now() < deadline, "server did not start listening");
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        panic!("could not start the server on a free loopback port");
     }
 
     fn stderr(&self) -> String {
@@ -849,4 +909,32 @@ fn fsck_recovers_a_repository_left_by_a_killed_server() {
         REVIEW_SESSION,
         &temporary.join("bundle"),
     );
+}
+
+/// Closing a terminal sends SIGHUP and makes every later write to it fail.
+/// A pipe whose read end is closed fails the same way, so the server must
+/// neither panic on its startup lines nor on its stop lines.
+#[test]
+fn a_stop_after_stderr_is_gone_is_still_graceful() {
+    let temporary = TempDirectory::new();
+    for case in ["closed-before-start", "closed-after-origin"] {
+        let repository = temporary.join(format!("{case}-repository"));
+        Repository::open(&repository).unwrap();
+        let mut server = if case == "closed-before-start" {
+            LocalServer::start_with_closed_stderr(&repository)
+        } else {
+            LocalServer::start_then_close_stderr(&repository)
+        };
+        begin_pending_review(&server, &repository);
+
+        server.signal("-HUP");
+        let status = server.wait_for_exit(Duration::from_secs(20));
+        assert!(status.success(), "{case}: stop was not graceful: {status}");
+        assert_closed_and_exportable(
+            case,
+            &repository,
+            REVIEW_SESSION,
+            &temporary.join(format!("{case}-bundle")),
+        );
+    }
 }

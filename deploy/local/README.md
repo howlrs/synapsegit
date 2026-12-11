@@ -168,6 +168,11 @@ incomplete with its proposal saved, as on any restart, and the repository is
 closed, so no `refs.sqlite3-wal` or `refs.sqlite3-shm` remains. A stop
 requested while the server is starting takes effect once it has started.
 
+SIGHUP is a stop request even when the server was started with `nohup`, so
+closing the terminal also stops a server started as `nohup synapse serve … &`.
+To keep it running after the terminal closes, run it inside `tmux` or
+`screen`, start it with `setsid` on Linux, or run it under a service manager.
+
 `kill -9` (SIGKILL), a crash, or a power loss cannot close the repository, and
 `synapse present export` then refuses it with `read_only_source_busy`. Do not
 delete those files: they can hold committed Ref updates, such as a review's

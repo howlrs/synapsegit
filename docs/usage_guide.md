@@ -38,7 +38,9 @@ cargo +1.88.0 build --release --locked -p synapse-cli
 terminalに表示された`http://127.0.0.1:8787`をbrowserで開き、終了時はCtrl-Cを押す。LinuxとmacOSでは、
 terminalを閉じたときや、`kill`やservice managerが送るSIGTERMでも同じく、処理中のrequestを最大10秒待って
 repositoryを閉じてから終了する。2回目のCtrl-CかSIGTERMでrequestの待ちは終わるが、すでに始まった
-repositoryの処理は必ず最後まで終える。hostは
+repositoryの処理は必ず最後まで終える。`nohup`で起動した場合もSIGHUPは停止の要求として扱うため、terminalを
+閉じると停止する。terminalを閉じた後も動かし続けるには、`tmux`や`screen`の中で起動するか、Linuxでは
+`setsid`で起動するか、service managerで動かす。hostは
 `127.0.0.1`固定で、network共有用のoverrideはない。複数projectは`--project KEY=PATH`を繰り返して登録する。
 この例では`init`でrepositoryを明示的に作る。`synapse serve`は既存の空directoryも初期化できるが、存在しないpathと非空の非repositoryを拒否する。v0.8.0はproject画面からsessionを作成でき、
 後述の`creator-run`で同じpathへ作成したsessionも表示できる。

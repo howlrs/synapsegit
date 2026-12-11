@@ -47,16 +47,25 @@ impl BlockingGates {
         }
     }
 
-    /// Stop admitting repository work: callers still waiting for a permit,
-    /// and later ones, fail instead of starting. Work that already holds a
-    /// permit is unaffected.
+    /// Stop admitting repository work. Callers waiting at either gate, and
+    /// later callers, fail with a retryable `service_unavailable` instead of
+    /// starting; work that already holds its permits is unaffected.
     pub(crate) fn close(&self) {
+        for gate in self.projects.values() {
+            gate.close();
+        }
         self.overall.close();
     }
 
-    /// Whether repository work holds a permit. The only acquisition site
-    /// moves the permit into its `spawn_blocking` closure without awaiting,
-    /// so this is true exactly while such a closure has not returned.
+    /// Whether repository work holds an overall permit.
+    ///
+    /// `acquire` takes the project permit first and the overall permit last,
+    /// so a caller that is still waiting holds no overall permit and is not
+    /// counted. The only caller hands the finished permit, without awaiting,
+    /// to a `spawn_blocking` closure, so this is true while such a closure
+    /// has not returned. That includes a closure that is queued and not yet
+    /// started; at runtime shutdown Tokio shuts such a closure down without
+    /// running it.
     pub(crate) fn in_use(&self) -> bool {
         self.overall.available_permits() < MAX_BLOCKING_OPERATIONS
     }
@@ -67,13 +76,11 @@ impl BlockingGates {
     ) -> Result<BlockingPermit, BlockingError> {
         // Acquire the narrower gate first so callers queued for one busy
         // project cannot consume all global capacity while they wait.
+        // A Tokio semaphore fails to acquire only once it is closed, which
+        // happens only when the application stops.
+        let stopping = |_| BlockingError::Service(ServiceError::stopping());
         let project = match project_key.and_then(|key| self.projects.get(key)) {
-            Some(gate) => Some(
-                gate.clone()
-                    .acquire_owned()
-                    .await
-                    .map_err(|_| BlockingError::Task)?,
-            ),
+            Some(gate) => Some(gate.clone().acquire_owned().await.map_err(stopping)?),
             None => None,
         };
         let overall = self
@@ -81,7 +88,7 @@ impl BlockingGates {
             .clone()
             .acquire_owned()
             .await
-            .map_err(|_| BlockingError::Task)?;
+            .map_err(stopping)?;
         Ok(BlockingPermit {
             _overall: overall,
             _project: project,
@@ -272,4 +279,72 @@ const fn operation_is_terminal(state: OperationState) -> bool {
         state,
         OperationState::Succeeded | OperationState::Failed | OperationState::OutcomeUnknown
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stopped(result: Result<BlockingPermit, BlockingError>) -> bool {
+        matches!(
+            result,
+            Err(BlockingError::Service(error))
+                if error.code() == "service_unavailable" && error.retryable()
+        )
+    }
+
+    #[tokio::test]
+    async fn waiting_callers_hold_no_overall_permit() {
+        let gates = BlockingGates::new(["demo".to_owned()]);
+        assert!(!gates.in_use());
+        let first = gates.acquire(Some("demo")).await.unwrap();
+        let second = gates.acquire(Some("demo")).await.unwrap();
+        assert!(gates.in_use());
+        let held = gates.overall.available_permits();
+
+        let queued = tokio::spawn({
+            let gates = gates.clone();
+            async move { gates.acquire(Some("demo")).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!queued.is_finished(), "the project gate holds two callers");
+        assert_eq!(gates.overall.available_permits(), held);
+
+        drop((first, second));
+        assert!(queued.await.unwrap().is_ok());
+        assert!(!gates.in_use());
+    }
+
+    #[tokio::test]
+    async fn close_fails_queued_and_later_callers_but_keeps_running_work() {
+        let gates = BlockingGates::new(["demo".to_owned()]);
+        let running = gates.acquire(Some("demo")).await.unwrap();
+        let second = gates.acquire(Some("demo")).await.unwrap();
+        let mut overall = Vec::new();
+        while gates.overall.available_permits() > 0 {
+            overall.push(gates.acquire(None).await.unwrap());
+        }
+        let queued_for_project = tokio::spawn({
+            let gates = gates.clone();
+            async move { gates.acquire(Some("demo")).await }
+        });
+        let queued_for_overall = tokio::spawn({
+            let gates = gates.clone();
+            async move { gates.acquire(None).await }
+        });
+        tokio::task::yield_now().await;
+        assert!(!queued_for_project.is_finished());
+        assert!(!queued_for_overall.is_finished());
+
+        gates.close();
+        assert!(stopped(queued_for_project.await.unwrap()));
+        assert!(stopped(queued_for_overall.await.unwrap()));
+        assert!(stopped(gates.acquire(Some("demo")).await));
+        assert!(stopped(gates.acquire(None).await));
+
+        // Work that already held its permits is still counted until it ends.
+        assert!(gates.in_use());
+        drop((running, second, overall));
+        assert!(!gates.in_use());
+    }
 }

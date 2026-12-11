@@ -165,6 +165,17 @@ impl ServiceError {
         }
     }
 
+    /// The local application is stopping and no longer starts repository
+    /// work. Nothing was started for the request, so retrying once the
+    /// application runs again is safe.
+    pub fn stopping() -> Self {
+        Self::new(
+            "service_unavailable",
+            "The local application is stopping; retry after it starts again.",
+            true,
+        )
+    }
+
     fn with_diagnostic(mut self, diagnostic: impl Into<String>) -> Self {
         self.diagnostic = Some(diagnostic.into());
         self
