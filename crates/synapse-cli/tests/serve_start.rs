@@ -95,7 +95,8 @@ fn starting_without_a_project_explains_the_next_step_and_still_fails() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod open {
     use super::*;
-    use std::io::{BufRead, BufReader};
+    use std::ffi::{OsStr, OsString};
+    use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Child, Stdio};
@@ -119,8 +120,20 @@ mod open {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// A `synapse serve --open` process that is killed and reaped on drop, even
-    /// when an assertion fails first.
+    /// `directory` followed by the nonempty entries of the test's own `PATH`,
+    /// so the fake opener wins and its script still finds `mv` and `sleep`.
+    fn path_starting_with(directory: &Path) -> OsString {
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        std::env::join_paths(
+            std::iter::once(directory.to_path_buf()).chain(
+                std::env::split_paths(&inherited).filter(|entry| !entry.as_os_str().is_empty()),
+            ),
+        )
+        .unwrap()
+    }
+
+    /// A `synapse serve` process that is killed and reaped on drop, even when
+    /// an assertion fails first.
     struct Server {
         child: Child,
         stderr: Receiver<String>,
@@ -128,16 +141,35 @@ mod open {
     }
 
     impl Server {
-        fn start(path: &str, project: &Path, opener_record: &Path) -> Self {
-            let mut child = Command::new(binary())
-                .args([
-                    "serve",
-                    "--project",
-                    &format!("demo={}", project.display()),
-                    "--port",
-                    "0",
-                    "--open",
-                ])
+        fn start(path: &OsStr, project: &Path, opener_record: &Path, open: bool) -> Self {
+            Self::start_in(
+                project.parent().unwrap(),
+                path,
+                project,
+                opener_record,
+                open,
+            )
+        }
+
+        fn start_in(
+            directory: &Path,
+            path: &OsStr,
+            project: &Path,
+            opener_record: &Path,
+            open: bool,
+        ) -> Self {
+            let mut command = Command::new(binary());
+            command.current_dir(directory).args([
+                "serve",
+                "--project",
+                &format!("demo={}", project.display()),
+                "--port",
+                "0",
+            ]);
+            if open {
+                command.arg("--open");
+            }
+            let mut child = command
                 .env("PATH", path)
                 .env("SYNAPSE_TEST_OPENER_RECORD", opener_record)
                 .stdin(Stdio::null())
@@ -183,10 +215,24 @@ mod open {
             origin
         }
 
-        fn assert_still_serving(&mut self, origin: &str) {
+        /// The server answers an HTTP request, not just a TCP connect that
+        /// the kernel would accept into the listen backlog anyway.
+        fn assert_serves(&mut self, origin: &str) {
             assert!(self.child.try_wait().unwrap().is_none(), "server stopped");
-            TcpStream::connect(origin.strip_prefix("http://").unwrap())
-                .expect("server no longer accepts connections");
+            let authority = origin.strip_prefix("http://").unwrap();
+            let mut stream = TcpStream::connect(authority).expect("connect to the server");
+            stream.set_read_timeout(Some(WAIT)).unwrap();
+            stream.set_write_timeout(Some(WAIT)).unwrap();
+            write!(
+                stream,
+                "GET / HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut status = String::new();
+            BufReader::new(stream)
+                .read_line(&mut status)
+                .expect("no HTTP response within the timeout");
+            assert!(status.starts_with("HTTP/1.1 "), "{status:?}");
         }
     }
 
@@ -215,33 +261,87 @@ mod open {
         }
     }
 
+    /// Writes `$1` and the argument count to the record, renamed into place so
+    /// the test never reads a partly written file.
+    const RECORDING_OPENER: &str = "printf '%s\\n' \"$#\" \"$@\" > \"$SYNAPSE_TEST_OPENER_RECORD.tmp\"\n\
+         mv \"$SYNAPSE_TEST_OPENER_RECORD.tmp\" \"$SYNAPSE_TEST_OPENER_RECORD\"\n";
+
     #[test]
     fn open_hands_exactly_the_printed_origin_to_the_platform_opener() {
         let temporary = TempDirectory::new();
         let bin = temporary.join("bin");
         fs::create_dir(&bin).unwrap();
-        // One argument per line after the count; renamed into place so the test
-        // never reads a partly written record.
-        install_opener(
-            &bin,
-            "printf '%s\\n' \"$#\" \"$@\" > \"$SYNAPSE_TEST_OPENER_RECORD.tmp\"\n\
-             mv \"$SYNAPSE_TEST_OPENER_RECORD.tmp\" \"$SYNAPSE_TEST_OPENER_RECORD\"\n",
-        );
+        install_opener(&bin, RECORDING_OPENER);
         let record = temporary.join("opener-arguments");
         // A new empty folder is accepted and becomes the project.
         let project = temporary.join("demo");
         fs::create_dir(&project).unwrap();
-        let path = format!(
-            "{}:{}",
-            bin.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
 
-        let mut server = Server::start(&path, &project, &record);
+        let mut server = Server::start(&path_starting_with(&bin), &project, &record, true);
         let origin = server.origin();
         assert_eq!(wait_for_file(&record), format!("1\n{origin}\n"));
-        server.assert_still_serving(&origin);
+        server.assert_serves(&origin);
         assert!(project.join("refs.sqlite3").is_file());
+    }
+
+    #[test]
+    fn without_open_the_opener_is_not_run() {
+        let temporary = TempDirectory::new();
+        let bin = temporary.join("bin");
+        fs::create_dir(&bin).unwrap();
+        install_opener(&bin, RECORDING_OPENER);
+        let record = temporary.join("opener-arguments");
+        let project = temporary.join("demo");
+        fs::create_dir(&project).unwrap();
+
+        let mut server = Server::start(&path_starting_with(&bin), &project, &record, false);
+        let origin = server.origin();
+        server.assert_serves(&origin);
+        // With --open the opener runs within milliseconds of the origin line.
+        thread::sleep(Duration::from_millis(500));
+        assert!(!record.exists(), "the opener ran without --open");
+    }
+
+    /// Kills the blocking fake opener, which runs in its own process group and
+    /// so outlives the server.
+    struct OpenerProcess(String);
+
+    impl Drop for OpenerProcess {
+        fn drop(&mut self) {
+            let _ = Command::new("kill").arg(&self.0).status();
+        }
+    }
+
+    fn opener_is_running(opener: &OpenerProcess) -> bool {
+        Command::new("kill")
+            .args(["-0", &opener.0])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[test]
+    fn open_serves_while_the_opener_is_still_running() {
+        let temporary = TempDirectory::new();
+        let bin = temporary.join("bin");
+        fs::create_dir(&bin).unwrap();
+        // Like `xdg-open` running a browser in the foreground: it records its
+        // process ID and does not exit (bounded at 30 seconds).
+        install_opener(
+            &bin,
+            "echo $$ > \"$SYNAPSE_TEST_OPENER_RECORD.tmp\"\n\
+             mv \"$SYNAPSE_TEST_OPENER_RECORD.tmp\" \"$SYNAPSE_TEST_OPENER_RECORD\"\n\
+             exec sleep 30\n",
+        );
+        let record = temporary.join("opener-pid");
+        let project = temporary.join("demo");
+        fs::create_dir(&project).unwrap();
+
+        let mut server = Server::start(&path_starting_with(&bin), &project, &record, true);
+        let origin = server.origin();
+        let opener = OpenerProcess(wait_for_file(&record).trim().to_owned());
+        server.assert_serves(&origin);
+        assert!(opener_is_running(&opener), "the opener exited early");
     }
 
     #[test]
@@ -258,7 +358,7 @@ mod open {
             fs::create_dir(&project).unwrap();
 
             // PATH holds only `bin`, so without the fake there is no opener.
-            let mut server = Server::start(bin.to_str().unwrap(), &project, &record);
+            let mut server = Server::start(bin.as_os_str(), &project, &record, true);
             let origin = server.origin();
             let notice = server.line("browser notice", |line| line.contains("open a browser"));
             assert_eq!(
@@ -266,7 +366,33 @@ mod open {
                 format!("Could not open a browser; open {origin} yourself.")
             );
             assert_eq!(record.exists(), failing_opener);
-            server.assert_still_serving(&origin);
+            server.assert_serves(&origin);
         }
+    }
+
+    #[test]
+    fn open_ignores_an_opener_reached_only_through_empty_or_relative_path_entries() {
+        let temporary = TempDirectory::new();
+        // A folder the person started the server from, holding a program
+        // named like the opener.
+        let untrusted = temporary.join("untrusted-folder");
+        fs::create_dir(&untrusted).unwrap();
+        // Shell builtins only: this PATH finds no other program, and an
+        // opener that ran must succeed so that it is told apart from none.
+        install_opener(&untrusted, ": > \"$SYNAPSE_TEST_OPENER_RECORD\"\n");
+        let record = temporary.join("opener-arguments");
+        let project = temporary.join("demo");
+        fs::create_dir(&project).unwrap();
+
+        // The system lookup reads both entries as the current directory.
+        let mut server = Server::start_in(&untrusted, OsStr::new(":."), &project, &record, true);
+        let origin = server.origin();
+        let notice = server.line("browser notice", |line| line.contains("open a browser"));
+        assert_eq!(
+            notice,
+            format!("Could not open a browser; open {origin} yourself.")
+        );
+        assert!(!record.exists(), "an opener in the current directory ran");
+        server.assert_serves(&origin);
     }
 }

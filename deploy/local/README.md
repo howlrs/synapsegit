@@ -172,14 +172,16 @@ OS-selected development port.
 ```
 
 In builds newer than v1.5.0, `--open` opens the printed origin in the default
-browser once the server is listening. The process starts `open` on macOS or
-`xdg-open` on Linux directly, without a shell, with the origin as its only
-argument; the session token is never passed. The opener runs in its own process
-group, so Ctrl-C in the terminal stops the server without interrupting a
-browser that the opener started, and the server does not wait for the opener
-before serving. If the opener is missing or exits with an error, the process
-prints `Could not open a browser; open <origin> yourself.` and keeps serving.
-On other platforms `--open` always prints that line.
+browser once the server is listening. The process looks for `open` on macOS or
+`xdg-open` on Linux only in the absolute directories listed in `PATH`; empty
+and relative entries, which would mean the folder the server was started from,
+are skipped. It starts the opener directly, without a shell, with the origin as
+its only argument; the session token is never passed. The opener runs in its
+own process group, so Ctrl-C in the terminal stops the server without
+interrupting a browser that the opener started, and the server does not wait
+for the opener before serving. If the opener is missing or exits with an error,
+the process prints `Could not open a browser; open <origin> yourself.` and
+keeps serving. On other platforms `--open` always prints that line.
 
 Starting with no `--project`, `--label`, or `--import-root` (for example, just
 `synapse serve` or `synapse-local`) starts no server. In builds newer than

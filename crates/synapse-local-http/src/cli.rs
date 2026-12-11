@@ -155,7 +155,8 @@ async fn shutdown_signal() {
 ///
 /// `origin` is the loopback origin the server has just printed. It carries no
 /// token and no user input, and it is the opener's only argument. The opener
-/// is started directly, without a shell, with null standard streams and in its
+/// is found in the absolute `PATH` entries only (see [`find_opener`]) and
+/// started directly, without a shell, with null standard streams and in its
 /// own process group, so Ctrl-C in the terminal stops the server without also
 /// interrupting a browser that the opener runs in the foreground.
 ///
@@ -179,17 +180,22 @@ fn open_browser(origin: &str) {
     }
 }
 
+/// The platform opener: `xdg-open` on Linux, `open` on macOS (a normal macOS
+/// `PATH` finds `/usr/bin/open`).
+#[cfg(target_os = "linux")]
+const OPENER: &str = "xdg-open";
+#[cfg(target_os = "macos")]
+const OPENER: &str = "open";
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_browser_opener(origin: &str) -> bool {
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    #[cfg(target_os = "linux")]
-    const OPENER: &str = "xdg-open";
-    #[cfg(target_os = "macos")]
-    const OPENER: &str = "open";
-
-    Command::new(OPENER)
+    let Some(opener) = find_opener(std::env::var_os("PATH").as_deref(), OPENER) else {
+        return false;
+    };
+    Command::new(opener)
         .arg(origin)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -198,6 +204,27 @@ fn run_browser_opener(origin: &str) -> bool {
         .spawn()
         .and_then(|mut opener| opener.wait())
         .is_ok_and(|status| status.success())
+}
+
+/// The first regular, executable file called `name` in an absolute entry of
+/// `path`, the value of `PATH`.
+///
+/// Empty and relative entries are skipped. The system lookup treats them as
+/// the current directory, so `--open` started from an untrusted folder could
+/// otherwise run a program of that name from it. The opener is then spawned by
+/// this absolute path, so no further lookup happens.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn find_opener(path: Option<&std::ffi::OsStr>, name: &str) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::env::split_paths(path?)
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(name))
+        .find(|candidate| {
+            std::fs::metadata(candidate).is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
+        })
 }
 
 /// Release binaries exist only for Linux and macOS; elsewhere there is no
@@ -463,6 +490,72 @@ mod tests {
                 "{arguments:?}"
             );
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn opener_lookup_uses_only_absolute_path_entries() {
+        use std::ffi::OsString;
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+        use std::path::Path;
+
+        struct Root(PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let root = Root(std::env::temp_dir().join(format!(
+            "synapse-local-opener-lookup-{}",
+            std::process::id()
+        )));
+        let _ = fs::remove_dir_all(&root.0);
+        fs::create_dir(&root.0).unwrap();
+        let opener_directory = |name: &str, mode: u32| {
+            let directory = root.0.join(name);
+            fs::create_dir(&directory).unwrap();
+            let opener = directory.join(OPENER);
+            fs::write(&opener, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&opener, fs::Permissions::from_mode(mode)).unwrap();
+            directory
+        };
+        let reachable_relatively = opener_directory("relative", 0o755);
+        let not_executable = opener_directory("not-executable", 0o644);
+        let first = opener_directory("first", 0o755);
+        let second = opener_directory("second", 0o755);
+        let directory_named_like_opener = root.0.join("directory");
+        fs::create_dir_all(directory_named_like_opener.join(OPENER)).unwrap();
+
+        // A relative entry that does lead to an executable opener from the
+        // current directory, so skipping it is observable.
+        let current = std::env::current_dir().unwrap();
+        let relative = Path::new(&"../".repeat(current.components().count() - 1))
+            .join(reachable_relatively.strip_prefix("/").unwrap());
+        assert!(relative.is_relative() && relative.join(OPENER).is_file());
+
+        let path = |entries: &[&Path]| -> OsString { std::env::join_paths(entries).unwrap() };
+        let empty = Path::new("");
+        assert_eq!(
+            find_opener(
+                Some(&path(&[
+                    empty,
+                    &relative,
+                    Path::new("."),
+                    &not_executable,
+                    &directory_named_like_opener,
+                    &first,
+                    &second,
+                ])),
+                OPENER
+            ),
+            Some(first.join(OPENER))
+        );
+        assert_eq!(
+            find_opener(Some(&path(&[empty, &relative, &not_executable])), OPENER),
+            None
+        );
+        assert_eq!(find_opener(None, OPENER), None);
     }
 
     #[test]

@@ -215,7 +215,8 @@ synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--im
   `--label`または`--import-root`だけを指定した場合は、従来の1行error
   `at least one --project key=path registration is required`を出す。
 - `--open`は、originの行を表示した後、既定のブラウザでそのorigin（`http://127.0.0.1:PORT`）を開く。macOSでは`open`、
-  Linuxでは`xdg-open`をshellを介さず、originだけを引数にして起動する。session tokenや利用者入力は渡さない。
+  Linuxでは`xdg-open`を`PATH`の絶対pathのdirectoryからだけ探す。空や相対のentryは起動時のfolderを指すため使わない。
+  見つけたopenerをshellを介さず、originだけを引数にして起動する。session tokenや利用者入力は渡さない。
   openerは別process groupで動き、serverはその終了を待たずにrequestを受け付ける。openerが見つからない、または失敗した場合は
   `Could not open a browser; open <origin> yourself.`を1行出し、serverは動き続ける。その他のplatformでは常にこの1行を出す。
   `--open`は1回だけ指定でき、`--open=VALUE`は未知のoptionとして拒否する。
