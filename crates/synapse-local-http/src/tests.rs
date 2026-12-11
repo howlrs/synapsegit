@@ -3712,7 +3712,7 @@ fn utc_dates_around_today() -> Vec<String> {
         .collect()
 }
 
-async fn page_html(app: &Router, path: &str, cookie: Option<&str>) -> String {
+async fn ok_page_html(app: &Router, path: &str, cookie: Option<&str>) -> String {
     let mut builder = request(path);
     if let Some(cookie) = cookie {
         builder = builder.header(header::COOKIE, cookie);
@@ -3789,7 +3789,7 @@ async fn import_form_suggests_an_unused_session_name_that_can_be_submitted_uncha
     let dates = utc_dates_around_today();
     let date = dates[1].clone();
 
-    let empty = page_html(&app, "/projects/demo/import", None).await;
+    let empty = ok_page_html(&app, "/projects/demo/import", None).await;
     let first = input_value(&empty, SESSION_INPUT).unwrap();
     assert!(empty.contains("data-listed-sessions=\"\""));
     assert!(empty.contains(JA_DEFAULT_HINT));
@@ -3813,7 +3813,7 @@ async fn import_form_suggests_an_unused_session_name_that_can_be_submitted_uncha
     let created = upload(first.clone()).await;
     assert_eq!(created.status(), StatusCode::CREATED);
 
-    let next = page_html(&app, "/projects/demo/import", None).await;
+    let next = ok_page_html(&app, "/projects/demo/import", None).await;
     let second = input_value(&next, SESSION_INPUT).unwrap();
     assert_ne!(second, first);
     assert!(next.contains(&format!("data-listed-sessions=\"{first}\"")));
@@ -3826,7 +3826,7 @@ async fn import_form_suggests_an_unused_session_name_that_can_be_submitted_uncha
     .await;
     assert_eq!(upload(second.clone()).await.status(), StatusCode::CREATED);
 
-    let english = page_html(&app, "/projects/demo/import", Some("synapse_local_lang=en")).await;
+    let english = ok_page_html(&app, "/projects/demo/import", Some("synapse_local_lang=en")).await;
     assert!(english.contains(EN_DEFAULT_HINT));
 
     // Exact names need one UTC date across the requests above.
@@ -3880,7 +3880,7 @@ async fn session_suggestion_avoids_sessions_outside_the_listed_two_hundred() {
     }
     drop(repository);
 
-    let page = page_html(&app, "/projects/demo/import", None).await;
+    let page = ok_page_html(&app, "/projects/demo/import", None).await;
     let listed = input_attribute(&page, SESSION_INPUT, "data-listed-sessions").unwrap();
     let listed = listed.split(' ').collect::<BTreeSet<_>>();
     assert_eq!(listed.len(), 200);
@@ -3898,7 +3898,7 @@ async fn export_form_suggests_an_unused_archive_name_and_restore_has_no_fixed_da
     let dates = utc_dates_around_today();
     let date = dates[1].clone();
 
-    let page = page_html(&app, "/projects/demo/maintenance", None).await;
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
     let first = input_value(&page, ARCHIVE_INPUT).unwrap();
     let by_date = defaults_by_date(&page, ARCHIVE_INPUT);
     assert!(!page.contains("nightly-2026-08-26"));
@@ -3936,14 +3936,14 @@ async fn export_form_suggests_an_unused_archive_name_and_restore_has_no_fixed_da
     // Any existing entry, including a plain file, makes a name unavailable,
     // matching the export's own no-replace check.
     let second = input_value(
-        &page_html(&app, "/projects/demo/maintenance", None).await,
+        &ok_page_html(&app, "/projects/demo/maintenance", None).await,
         ARCHIVE_INPUT,
     )
     .unwrap();
     assert_ne!(second, first);
     fs::write(archive_root.join(&second), b"not an archive").unwrap();
     let third = input_value(
-        &page_html(&app, "/projects/demo/maintenance", None).await,
+        &ok_page_html(&app, "/projects/demo/maintenance", None).await,
         ARCHIVE_INPUT,
     )
     .unwrap();
@@ -3991,7 +3991,7 @@ async fn export_form_without_a_usable_suggestion_renders_an_empty_name_and_no_hi
             fs::write(archive_root.join(name), b"taken").unwrap();
         }
     }
-    let page = page_html(&app, "/projects/demo/maintenance", None).await;
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
     if utc_dates_around_today() == dates {
         assert_no_value(&page);
         assert_eq!(
@@ -4002,7 +4002,7 @@ async fn export_form_without_a_usable_suggestion_renders_an_empty_name_and_no_hi
 
     // A missing archive root suggests nothing rather than every name.
     fs::remove_dir_all(&archive_root).unwrap();
-    let page = page_html(&app, "/projects/demo/maintenance", None).await;
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
     assert_no_value(&page);
     assert!(defaults_by_date(&page, ARCHIVE_INPUT).is_empty());
 }
