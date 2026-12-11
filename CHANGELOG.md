@@ -7,6 +7,19 @@ milestone.
 
 ## [Unreleased]
 
+### Added
+
+- A comparison page in the localhost app shows side by side the AI outputs of
+  sessions that record the same Original and Current, such as several
+  candidates tried from one record. Until now each candidate had to be opened
+  one session at a time. A session page links to the comparison when other
+  sessions share its Original and Current, and each candidate links back to its
+  own session page, where Adopt, Reject, and Defer are recorded as before. The
+  page changes no records, picks no candidate, and does not align or diff the
+  images. The grouping is an unverified overview: it compares only the up to
+  200 sessions in the session list and shows at most six candidates, and each
+  image is a verified read that starts as it scrolls into view.
+
 ### Changed
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.

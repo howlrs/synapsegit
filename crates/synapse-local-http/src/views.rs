@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use synapse_local_service::{
     ArchiveState, CreatorReport, CreatorSessionDetail, CreatorSessionDiagnostic,
-    CreatorSessionState, ProjectState, ServiceError,
+    CreatorSessionState, CreatorSessionSummary, ProjectState, ServiceError,
 };
 
 use crate::i18n::Messages;
@@ -593,6 +593,62 @@ pub(crate) struct SessionSummaryView {
     pub(crate) recorded_time_basis: String,
     pub(crate) source_session: String,
     pub(crate) creator_name: String,
+}
+
+impl SessionSummaryView {
+    /// Present one unverified overview row. Unreadable values are shown as
+    /// unavailable rather than guessed.
+    pub(crate) fn new(m: &Messages, session: CreatorSessionSummary) -> Self {
+        Self {
+            creator_name: session
+                .creator_name
+                .unwrap_or_else(|| m.project.unavailable_value.into()),
+            session: session.session,
+            state_code: match session.state {
+                CreatorSessionState::PendingReview => "pending",
+                CreatorSessionState::Complete => "complete",
+                CreatorSessionState::Incomplete => "incomplete",
+            },
+            state_label: session_state_label(m, session.state),
+            tone: session_state_tone(session.state),
+            proposal_head: short_oid(session.proposal_head.as_deref()),
+            decision_head: short_oid(session.decision_head.as_deref()),
+            subject_label: session
+                .subject_label
+                .unwrap_or_else(|| m.project.unavailable_value.into()),
+            disposition: session
+                .disposition
+                .unwrap_or_else(|| m.project.unavailable_value.into()),
+            recorded_at: session.recorded_at.as_deref().map_or_else(
+                || TimeView::text(m.project.unavailable_value),
+                TimeView::from_recorded,
+            ),
+            recorded_time_basis: session
+                .recorded_time_basis
+                .as_deref()
+                .map_or_else(|| "—".into(), |basis| m.summary_basis_label(basis)),
+            source_session: session.source_session.unwrap_or_else(|| "—".into()),
+        }
+    }
+}
+
+fn short_oid(value: Option<&str>) -> String {
+    value.map_or_else(
+        || "—".into(),
+        |oid| match oid.get(..16) {
+            Some(prefix) if prefix.len() < oid.len() => format!("{prefix}…"),
+            _ => oid.to_owned(),
+        },
+    )
+}
+
+/// One session in the unverified candidate comparison.
+pub(crate) struct CandidateView {
+    pub(crate) summary: SessionSummaryView,
+    /// The session the comparison page was opened from.
+    pub(crate) opened: bool,
+    pub(crate) image_url: String,
+    pub(crate) image_alt: String,
 }
 
 pub(crate) struct ImageView {

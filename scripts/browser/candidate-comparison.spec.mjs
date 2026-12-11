@@ -1,0 +1,151 @@
+import AxeBuilder from "@axe-core/playwright";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { isolatedTest as test, expect, original, current, output, waitForCreatorUploadReady } from "./fixtures.mjs";
+
+const cards = (page) => page.locator("[data-candidate]");
+const compareLink = (page, count) => page.getByRole("link", { name: `同じOriginal／Currentの候補${count}件を並べて比較`, exact: true });
+
+async function expectNoAxeViolations(page) {
+  const results = await new AxeBuilder({ page }).include("#main").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  expect(results.violations).toEqual([]);
+}
+
+test("candidates sharing Original and Current are compared side by side and each is decided on its own page", async ({ page, app }, testInfo) => {
+  test.setTimeout(120_000);
+  const broken = testInfo.outputPath("broken-candidate.png");
+  await mkdir(path.dirname(broken), { recursive: true });
+  // A PNG signature with no image data: the server serves it inline and the
+  // browser cannot decode it.
+  await writeFile(broken, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]));
+  const project = app.projectPath("reviews");
+  const record = (session, currentImage, aiOutput, decision) => app.cli(
+    "creator-run", project, session, original, currentImage, aiOutput,
+    "--subject", `候補の壁画 ${session}`, "--creator", "Browser tester",
+    "--decision", decision, "--rationale", "Candidate fixture",
+  );
+  record("candidate-a", current, output, "defer");
+  record("candidate-b", current, original, "reject");
+  record("candidate-c", current, broken, "defer");
+  // Same Original, different Current: never grouped with the three above.
+  record("other-current", output, current, "defer");
+
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/other-current`);
+  await expect(page.getByRole("heading", { name: "other-current", level: 1 })).toBeVisible();
+  await expect(page.locator("[data-candidates-link]")).toHaveCount(0);
+
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/candidate-a`);
+  await compareLink(page, 3).focus();
+  await page.keyboard.press("Enter");
+  await page.waitForURL("**/creator-sessions/candidate-a/candidates");
+  await expect(page.getByRole("heading", { name: "同じOriginal／Currentの候補を並べて比較", level: 1 })).toBeVisible();
+  await expect(page.locator("[data-candidates-unverified]")).toContainText("未検証の概要");
+  await expect(page.locator("[data-candidate-limits]")).toContainText("最大200件");
+  await expect(cards(page)).toHaveCount(3);
+  expect(await cards(page).evaluateAll((nodes) => nodes.map((node) => node.dataset.candidate))).toEqual(
+    expect.arrayContaining(["candidate-a", "candidate-b", "candidate-c"]),
+  );
+  await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-a");
+  await expect(cards(page).first()).toContainText("開いたセッション");
+  await expect(page.locator("#main")).not.toContainText("other-current");
+  await expect(cards(page).filter({ hasText: "candidate-b" })).toContainText("不採用");
+
+  // Shared references load once; each candidate's AI output loads from its
+  // own session. A candidate whose output cannot be decoded shows its own
+  // message and leaves the others readable.
+  for (const image of await page.locator("img[data-synapse-image]").all()) {
+    await image.scrollIntoViewIfNeeded();
+    const session = await image.evaluate((node) => node.closest("[data-candidate]")?.dataset.candidate);
+    if (session === "candidate-c") {
+      await expect(image.locator("xpath=ancestor::figure").locator("[data-synapse-image-status]"))
+        .toHaveText("画像を表示できません。画像データが破損しているか、ブラウザーが対応していません。");
+      continue;
+    }
+    await expect(image).toHaveAttribute("src", /^blob:/u);
+    await expect.poll(() => image.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true);
+  }
+  await expect(page.getByRole("img", { name: "candidate-bのAI output", exact: true })).toBeVisible();
+  await expect(page.getByRole("img", { name: "candidate-aに記録されたOriginal", exact: true })).toBeVisible();
+  await expectNoAxeViolations(page);
+  await page.screenshot({ path: testInfo.outputPath("candidate-comparison.png"), fullPage: true });
+
+  await page.setViewportSize({ width: 375, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const [first, second] = await cards(page).evaluateAll((nodes) => nodes.slice(0, 2).map((node) => node.getBoundingClientRect().top));
+  expect(second).toBeGreaterThan(first);
+  await expectNoAxeViolations(page);
+  await page.screenshot({ path: testInfo.outputPath("candidate-comparison-narrow.png"), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // A new candidate made from the same references joins the group while it
+  // awaits review, and its decision is recorded on its own session page.
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/candidate-a/derive`);
+  await page.locator('[name="session"]').fill("candidate-d");
+  await page.locator('[name="ai_output"]').setInputFiles(output);
+  await waitForCreatorUploadReady(page);
+  await page.getByRole("button", { name: "参照画像を引き継いで提案を作成", exact: true }).click();
+  await page.waitForURL("**/creator-sessions/candidate-d");
+  await compareLink(page, 4).click();
+  await page.waitForURL("**/creator-sessions/candidate-d/candidates");
+  await expect(cards(page)).toHaveCount(4);
+  await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
+  await expect(cards(page).first()).toContainText("レビュー待ち");
+  await expect(page.locator("form")).toHaveCount(0);
+
+  await cards(page).first().getByRole("link", { name: "candidate-d", exact: true }).click();
+  await page.waitForURL("**/creator-sessions/candidate-d");
+  page.once("dialog", (dialog) => dialog.accept());
+  const decided = page.waitForEvent("framenavigated", { predicate: (frame) => frame === page.mainFrame() });
+  await page.getByRole("button", { name: "採用", exact: true }).click();
+  await decided;
+  await page.waitForLoadState("domcontentloaded");
+  await expect(page.getByRole("heading", { name: "記録した判断", exact: true })).toBeVisible();
+  await compareLink(page, 4).click();
+  await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
+  await expect(cards(page).first()).toContainText("採用");
+  await expect(cards(page).first()).toContainText("完了");
+});
+
+test("AI outputs load only as they come into view, and the page reads in English and without JavaScript", async ({ browser, app }) => {
+  const project = app.projectPath("reviews");
+  for (const [session, aiOutput] of [["english-a", output], ["english-b", original]]) {
+    app.cli("creator-run", project, session, original, current, aiOutput,
+      "--subject", "Candidate mural", "--creator", "Browser tester", "--decision", "defer");
+  }
+  const english = await browser.newContext({ locale: "en-US" });
+  try {
+    const page = await english.newPage();
+    await page.setViewportSize({ width: 375, height: 800 });
+    const imageReads = [];
+    page.on("request", (request) => { if (request.url().includes("/images/")) imageReads.push(new URL(request.url()).pathname); });
+    await page.goto(`${app.origin}/projects/reviews/creator-sessions/english-b?lang=en`);
+    await page.getByRole("link", { name: "Compare the 2 candidates with the same Original and Current", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Compare candidates with the same Original and Current", level: 1 })).toBeVisible();
+    await expect(page.locator("[data-candidates-unverified]")).toContainText("unverified overview");
+    // On a narrow screen the last card is far below the fold: its verified
+    // read starts only when it is scrolled near the viewport.
+    const originalImage = page.getByRole("img", { name: "Original recorded in english-b", exact: true });
+    await expect(originalImage).toHaveAttribute("src", /^blob:/u);
+    const lastOutput = page.getByRole("img", { name: "AI output of english-a", exact: true });
+    const lastPath = "/api/v1/projects/reviews/creator-sessions/english-a/images/ai-output";
+    expect(imageReads).not.toContain(lastPath);
+    await expect(lastOutput).not.toHaveAttribute("src", /./u);
+    await lastOutput.scrollIntoViewIfNeeded();
+    await expect(lastOutput).toHaveAttribute("src", /^blob:/u);
+    expect(imageReads).toContain(lastPath);
+    await expectNoAxeViolations(page);
+  } finally {
+    await english.close();
+  }
+  const noScript = await browser.newContext({ javaScriptEnabled: false });
+  try {
+    const page = await noScript.newPage();
+    await page.goto(`${app.origin}/projects/reviews/creator-sessions/english-a/candidates`);
+    await expect(cards(page)).toHaveCount(2);
+    await expect(page.locator("[data-candidates-unverified]")).toBeVisible();
+    await page.getByRole("link", { name: "english-b", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "english-b", level: 1 })).toBeVisible();
+  } finally {
+    await noScript.close();
+  }
+});

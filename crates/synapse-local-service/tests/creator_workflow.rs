@@ -900,6 +900,169 @@ fn derivation_confirmation_is_scoped_revalidated_and_consumed() {
     );
 }
 
+fn candidate_names(group: &synapse_local_service::CreatorCandidateGroup) -> Vec<&str> {
+    group
+        .candidates
+        .iter()
+        .map(|summary| summary.session.as_str())
+        .collect()
+}
+
+#[test]
+fn candidates_group_only_sessions_with_the_same_original_and_current() {
+    use synapse_local_service::BeginDerivedCreatorSessionRequest;
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("candidates");
+    let service = service(&repository);
+    let pending = service
+        .begin_creator_session("project", "instance", begin_request(&temporary, "source"))
+        .unwrap();
+    service
+        .decide_creator_session(
+            "project",
+            "source",
+            "instance",
+            decision(&pending.review_id, CreatorDecision::Reject),
+        )
+        .unwrap();
+    // A separate upload of the same reference bytes, a derived candidate that
+    // reuses the source's references, and two sessions whose Current or
+    // Original differs.
+    service
+        .begin_creator_session("project", "instance", begin_request(&temporary, "upload"))
+        .unwrap();
+    let preview = service
+        .prepare_creator_source("project", "source", "instance")
+        .unwrap();
+    let candidate = temporary.join("derived.gif");
+    fs::write(&candidate, b"GIF89aderived-candidate").unwrap();
+    service
+        .begin_derived_creator_session(
+            "project",
+            "source",
+            "instance",
+            BeginDerivedCreatorSessionRequest {
+                confirmation_id: preview.confirmation_id,
+                session: "derived".into(),
+                creator_name: "Aki".into(),
+                subject_label: "North wall mural".into(),
+                ai_output: candidate,
+                generation_note: None,
+            },
+        )
+        .unwrap();
+    let other_current = begin_request(&temporary, "other-current");
+    fs::write(&other_current.current_image, b"another-current").unwrap();
+    service
+        .begin_creator_session("project", "instance", other_current)
+        .unwrap();
+    let other_original = begin_request(&temporary, "other-original");
+    fs::write(&other_original.original_image, b"\x89PNG\r\n\x1a\nanother").unwrap();
+    service
+        .begin_creator_session("project", "instance", other_original)
+        .unwrap();
+    let before = Repository::open(&repository)
+        .unwrap()
+        .refs()
+        .snapshot()
+        .unwrap();
+
+    let group = service
+        .creator_session_candidates("project", "derived")
+        .unwrap();
+    assert_eq!(group.session, "derived");
+    assert!(group.references_available);
+    assert_eq!(candidate_names(&group)[0], "derived");
+    let mut names = candidate_names(&group);
+    names.sort_unstable();
+    assert_eq!(names, ["derived", "source", "upload"]);
+    assert_eq!(group.matched, 3);
+    assert_eq!(group.compared, 5);
+    assert!(!group.comparison_limited);
+    // Candidates carry the dashboard's unverified overview fields.
+    let source = group
+        .candidates
+        .iter()
+        .find(|summary| summary.session == "source")
+        .unwrap();
+    assert_eq!(source.state, CreatorSessionState::Complete);
+    assert_eq!(source.disposition.as_deref(), Some("reject"));
+    assert_eq!(source.subject_label.as_deref(), Some("North wall mural"));
+    let derived = &group.candidates[0];
+    assert_eq!(derived.state, CreatorSessionState::PendingReview);
+    assert_eq!(derived.source_session.as_deref(), Some("source"));
+
+    for session in ["other-current", "other-original"] {
+        let alone = service
+            .creator_session_candidates("project", session)
+            .unwrap();
+        assert_eq!(candidate_names(&alone), [session]);
+        assert_eq!(alone.matched, 1);
+    }
+    for session in ["missing", "Not-A-Slug", ""] {
+        assert_eq!(
+            service
+                .creator_session_candidates("project", session)
+                .unwrap_err()
+                .code(),
+            "creator_session_not_found"
+        );
+    }
+    assert_eq!(
+        Repository::open(&repository)
+            .unwrap()
+            .refs()
+            .snapshot()
+            .unwrap(),
+        before,
+        "grouping candidates must not write"
+    );
+
+    // After a restart the interrupted proposals are incomplete, and the
+    // references their heads name still group them.
+    drop(service);
+    let restarted = self::service(&repository);
+    let group = restarted
+        .creator_session_candidates("project", "source")
+        .unwrap();
+    assert_eq!(candidate_names(&group)[0], "source");
+    let mut names = candidate_names(&group);
+    names.sort_unstable();
+    assert_eq!(names, ["derived", "source", "upload"]);
+    assert!(
+        group.candidates[1..]
+            .iter()
+            .all(|summary| summary.state == CreatorSessionState::Incomplete)
+    );
+}
+
+#[test]
+fn candidates_are_capped_and_count_every_compared_match() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("candidate-cap");
+    let service = service(&repository);
+    let total = synapse_local_service::MAX_CREATOR_CANDIDATES + 1;
+    for index in 0..total {
+        service
+            .begin_creator_session(
+                "project",
+                "instance",
+                begin_request(&temporary, &format!("candidate-{index}")),
+            )
+            .unwrap();
+    }
+    let group = service
+        .creator_session_candidates("project", "candidate-0")
+        .unwrap();
+    assert_eq!(
+        group.candidates.len(),
+        synapse_local_service::MAX_CREATOR_CANDIDATES
+    );
+    assert_eq!(group.candidates[0].session, "candidate-0");
+    assert_eq!(group.matched, total);
+    assert_eq!(group.compared, total);
+}
+
 #[test]
 fn interrupted_proposal_can_be_reused_after_restart_without_changing_source_refs() {
     let temporary = TempDirectory::new();

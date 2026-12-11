@@ -64,6 +64,9 @@ report／timeline／evidence／画像を閲覧できる。プロジェクトで�
 一覧は最大200件のままで、これは検索や追加の一覧表示ではない。名前は大文字小文字を区別する1〜64文字の
 strict slugで、小文字から始まり小文字英数字とハイフンだけを使う。存在しない名前は既存のsession-not-found errorに
 なり、JavaScriptを無効にした画面では一覧だけを読める。
+v1.5.0より後のリリースでは、同じOriginal／Currentを記録したセッションのAI outputを並べて見比べる読み取り専用の
+候補比較ページをセッション画面から開ける。まとめ方は未検証の概要で、セッション一覧と同じ最大200件だけを比べて
+最大6件を表示し、自動選択・既定の判断・記録の変更は行わない。判断は各セッションの検証済みの画面で行う。
 complete Creator sessionでは、**非公開の記録を保存（JSON）**を使える。操作時に既存の認証付き
 session detailを改めて取得・検証し、`{"state":"complete","report":{...}}`をそのまま保存する。
 pending／incompleteには表示せず、再取得した記録の検証に失敗した場合は保存しない。これは理由、`generation_note`、
@@ -94,8 +97,8 @@ creator PilotのidentityとAI outputはtrusted local integrationが供給し、�
 Start with the [sample request in the README](../README.md#get-started), or use the [request for your own images](./ai_agent_guide.md#what-you-can-tell-an-agent).
 
 1. [Creator workflow](./creator_workflow.en.md): generation notes, decision
-   pins, derived and fresh re-review sessions, Inbox, limits, and private
-   storage.
+   pins, derived and fresh re-review sessions, side-by-side candidate
+   comparison, Inbox, limits, and private storage.
 2. [Public-text workflow](./presentation_sidecar.en.md): author-supplied
    `presentation.toml` and the separate local bundle operation.
 3. [Privacy and trust summary](./security_model.en.md): what remains private

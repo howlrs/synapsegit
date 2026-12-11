@@ -598,17 +598,39 @@ async function loadApiImage(image) {
   }
 }
 
+// Pages with many images opt in with `data-synapse-image-lazy`, so each
+// verified image read starts only when its card nears the viewport. Without
+// IntersectionObserver every image loads at once, as on the other pages.
+let lazyImageObserver = null;
+
+function observeLazyImage(image) {
+  if (typeof IntersectionObserver !== "function") return false;
+  if (!lazyImageObserver) {
+    lazyImageObserver = new IntersectionObserver((entries, observer) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        if (ENHANCED_IMAGES.has(entry.target)) void loadApiImage(entry.target);
+      }
+    }, { rootMargin: "200px 0px" });
+  }
+  lazyImageObserver.observe(image);
+  return true;
+}
+
 /** Load trusted session images through the authenticated API into revocable object URLs. */
 export function enhanceApiImages(root = document) {
   for (const image of root.querySelectorAll("img[data-synapse-image]")) {
     if (!(image instanceof HTMLImageElement) || ENHANCED_IMAGES.has(image)) continue;
     ENHANCED_IMAGES.add(image);
     IMAGE_ELEMENTS.add(image);
+    if (image.hasAttribute("data-synapse-image-lazy") && observeLazyImage(image)) continue;
     void loadApiImage(image);
   }
 }
 
 function releaseImageResources() {
+  lazyImageObserver?.disconnect();
   imageComparison?.release();
   for (const controller of IMAGE_REQUESTS.values()) controller.abort();
   IMAGE_REQUESTS.clear();

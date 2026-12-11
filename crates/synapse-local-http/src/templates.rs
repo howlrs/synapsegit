@@ -4,7 +4,8 @@ use axum::response::{IntoResponse, Response};
 
 use crate::i18n::Messages;
 use crate::views::{
-    ArchiveView, ImageView, ProjectCardView, RefView, ReflogView, SessionSummaryView, TimelineView,
+    ArchiveView, CandidateView, ImageView, ProjectCardView, RefView, ReflogView,
+    SessionSummaryView, TimelineView,
 };
 
 pub(crate) const APP_CSS: &str = include_str!("../assets/app.css");
@@ -110,6 +111,9 @@ pub(crate) struct SessionTemplate<'a> {
     pub(crate) report_proposal_head: &'a str,
     pub(crate) report_decision_head: &'a str,
     pub(crate) derived_sessions: &'a [String],
+    /// Sessions with the same Original and Current in the unverified
+    /// overview, including this one; the comparison link needs at least two.
+    pub(crate) candidate_count: usize,
 }
 
 #[derive(Template)]
@@ -145,6 +149,26 @@ pub(crate) struct ReuseTemplate<'a> {
     pub(crate) project_key: &'a str,
     pub(crate) project_label: &'a str,
     pub(crate) preview: &'a synapse_local_service::CreatorReuseSourcePreview,
+}
+
+#[derive(Template)]
+#[template(path = "candidates.html")]
+pub(crate) struct CandidatesTemplate<'a> {
+    pub(crate) m: &'static Messages,
+    pub(crate) page_title: &'a str,
+    pub(crate) token: &'a str,
+    pub(crate) project_key: &'a str,
+    pub(crate) project_label: &'a str,
+    pub(crate) session: &'a str,
+    pub(crate) references_available: bool,
+    /// Original and Current, loaded once from the opened session.
+    pub(crate) references: &'a [ImageView],
+    pub(crate) candidates: &'a [CandidateView],
+    pub(crate) limits: &'a str,
+    /// Empty unless more candidates matched than are shown.
+    pub(crate) shown_note: &'a str,
+    /// Empty unless the project has more sessions than were compared.
+    pub(crate) comparison_note: &'a str,
 }
 
 #[derive(Template)]

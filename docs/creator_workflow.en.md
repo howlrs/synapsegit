@@ -207,7 +207,7 @@ are not copied into the new decision. In both interrupted and Defer flows, the
 service refuses to create the new session if the confirmed source head has
 changed. If it cannot read the fixed source record, the UI reports that fact.
 
-### Next stages and several candidates in v1.0
+### Next stages and several candidates
 
 To continue from an adopted result after further work, capture or export the
 new image as Current and create a new session with the normal three-file
@@ -218,9 +218,16 @@ recorded; recording it is planned after v1.0
 When you generate several candidates at once, create one session per
 candidate and decide each one: use "try another candidate" when Original and
 Current stay the same, or one `synapse inbox put` per candidate from an AI
-agent. v1.0 has no single review that chooses among several candidates; a
-side-by-side comparison of candidates is planned after v1.0
-([#179](https://github.com/howlrs/synapsegit/issues/179)).
+agent. There is no single review that chooses among several candidates.
+
+In releases after v1.5.0, a session page shows "Compare the N candidates with
+the same Original and Current" when other sessions record the same Original
+and Current. The comparison shows the shared Original and Current once and
+each candidate's AI output side by side. Open a candidate by its session name
+to record Adopt, Reject, or Defer as usual. The page only displays: it changes
+no records, picks no candidate, and performs no registration or difference
+analysis. The grouping is an unverified overview that compares only the up to
+200 sessions in the session list and shows at most six.
 
 ## Bring in a script-output candidate through Inbox
 

@@ -11,9 +11,9 @@ use serde::de::DeserializeOwned;
 use synapse_local_service::{
     ArchiveExportRequest, ArchiveRestoreRequest, ArchiveResultKind,
     BeginReuseCreatorSessionRequest, BeginStagedImportInboxRequest, CreatorDecisionRequest,
-    CreatorDecisionResponse, CreatorImage, CreatorSessionState, HealthResponse, ImageRole,
-    LocalService, OperationKind, OperationResult, OperationState, Problem as ServiceProblem,
-    ProjectConfirmation, ReflogQuery, ServiceError,
+    CreatorDecisionResponse, CreatorImage, HealthResponse, ImageRole, LocalService,
+    MAX_CREATOR_CANDIDATES, MAX_CREATOR_SESSION_SUMMARIES, OperationKind, OperationResult,
+    OperationState, Problem as ServiceProblem, ProjectConfirmation, ReflogQuery, ServiceError,
 };
 
 use crate::i18n::{Locale, Messages};
@@ -21,13 +21,13 @@ use crate::problem::problem_response;
 use crate::staging::{StagedCreatorUpload, StagedDerivedUpload};
 use crate::state::{AppState, BlockingError, OperationRegistryError};
 use crate::templates::{
-    DeriveTemplate, ErrorTemplate, IndexTemplate, ProjectTemplate, ReuseTemplate, SessionTemplate,
+    CandidatesTemplate, DeriveTemplate, ErrorTemplate, IndexTemplate, ProjectTemplate,
+    ReuseTemplate, SessionTemplate,
 };
 use crate::views::{
-    ArchiveView, HttpFailure, ProjectCardView, RefView, ReflogView, SessionPageView,
-    SessionSummaryView, TimeView, archive_checksum_preview, archive_state_label,
-    archive_state_tone, project_state_label, project_state_tone, session_state_label,
-    session_state_tone,
+    ArchiveView, CandidateView, HttpFailure, ImageView, ProjectCardView, RefView, ReflogView,
+    SessionPageView, SessionSummaryView, archive_checksum_preview, archive_state_label,
+    archive_state_tone, project_state_label, project_state_tone,
 };
 
 pub(crate) const MAX_DECISION_JSON_BYTES: usize = 8 * 1024;
@@ -1243,36 +1243,7 @@ async fn project_tab_page(
         .sessions
         .sessions
         .into_iter()
-        .map(|session| SessionSummaryView {
-            creator_name: session
-                .creator_name
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            session: session.session,
-            state_code: match session.state {
-                CreatorSessionState::PendingReview => "pending",
-                CreatorSessionState::Complete => "complete",
-                CreatorSessionState::Incomplete => "incomplete",
-            },
-            state_label: session_state_label(m, session.state),
-            tone: session_state_tone(session.state),
-            proposal_head: short_oid(session.proposal_head.as_deref()),
-            decision_head: short_oid(session.decision_head.as_deref()),
-            subject_label: session
-                .subject_label
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            disposition: session
-                .disposition
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            recorded_at: session.recorded_at.as_deref().map_or_else(
-                || TimeView::text(m.project.unavailable_value),
-                TimeView::from_recorded,
-            ),
-            recorded_time_basis: session
-                .recorded_time_basis
-                .as_deref()
-                .map_or_else(|| "—".into(), |basis| m.summary_basis_label(basis)),
-            source_session: session.source_session.unwrap_or_else(|| "—".into()),
-        })
+        .map(|session| SessionSummaryView::new(m, session))
         .collect::<Vec<_>>();
     let fsck_supported = dashboard.status.project.capabilities.fsck;
     let archive_export_supported = dashboard.status.project.capabilities.archive_export;
@@ -1340,16 +1311,6 @@ struct Dashboard {
     /// Ready import-inbox candidates; zero when no inbox is configured or the
     /// listing is unavailable, which never fails the page.
     inbox_ready: usize,
-}
-
-fn short_oid(value: Option<&str>) -> String {
-    value.map_or_else(
-        || "—".into(),
-        |oid| match oid.get(..16) {
-            Some(prefix) if prefix.len() < oid.len() => format!("{prefix}…"),
-            _ => oid.to_owned(),
-        },
-    )
 }
 
 async fn run_dashboard(state: AppState, project_key: String) -> Result<Dashboard, DashboardError> {
@@ -1422,14 +1383,25 @@ pub(crate) async fn session_page(
     let project_key_for_read = project_key.clone();
     let session_for_read = session.clone();
     let gate_key = project_key.clone();
-    let (project_label, detail, diagnostic, derived_sessions) =
+    let (project_label, detail, diagnostic, derived_sessions, candidate_count) =
         match run_blocking(state.clone(), Some(gate_key), move |service| {
             let project = service.project_status(&project_key_for_read)?.project;
             let (detail, diagnostic) = service
                 .get_creator_session_with_diagnostic(&project.project_key, &session_for_read)?;
             let derived_sessions =
                 service.creator_session_derivations(&project.project_key, &session_for_read)?;
-            Ok((project.display_label, detail, diagnostic, derived_sessions))
+            // The comparison link is an optional unverified hint: a failed
+            // grouping read hides the link instead of failing the verified page.
+            let candidate_count = service
+                .creator_session_candidates(&project.project_key, &session_for_read)
+                .map_or(0, |group| group.matched);
+            Ok((
+                project.display_label,
+                detail,
+                diagnostic,
+                derived_sessions,
+                candidate_count,
+            ))
         })
         .await
         {
@@ -1499,6 +1471,95 @@ pub(crate) async fn session_page(
             report_proposal_head: &view.report_proposal_head,
             report_decision_head: &view.report_decision_head,
             derived_sessions: &derived_sessions,
+            candidate_count,
+        },
+    )
+}
+
+/// Show the AI outputs of sessions that record the same Original and Current
+/// as `session`. The grouping is unverified and read-only; every image comes
+/// from its own session's verified image route, loaded lazily by the browser.
+pub(crate) async fn candidates_page(
+    State(state): State<AppState>,
+    locale: Locale,
+    Path((project_key, session)): Path<(String, String)>,
+) -> Response {
+    let m = locale.messages();
+    let project_key_for_read = project_key.clone();
+    let session_for_read = session.clone();
+    let (project_label, group) =
+        match run_blocking(state.clone(), Some(project_key.clone()), move |service| {
+            let project = service.project_status(&project_key_for_read)?.project;
+            let group =
+                service.creator_session_candidates(&project.project_key, &session_for_read)?;
+            Ok((project.display_label, group))
+        })
+        .await
+        {
+            Ok(value) => value,
+            Err(BlockingError::Service(error)) => {
+                return page_failure(&state, m, HttpFailure::service(&state, error));
+            }
+            Err(BlockingError::Task) => {
+                return page_failure(
+                    &state,
+                    m,
+                    HttpFailure::internal(&state, "The candidate comparison could not be built."),
+                );
+            }
+        };
+
+    let image_url = |candidate: &str, role: &str| {
+        format!("/api/v1/projects/{project_key}/creator-sessions/{candidate}/images/{role}")
+    };
+    let references = ["original", "current"]
+        .into_iter()
+        .map(|role| ImageView {
+            label: m.role_label(role),
+            alt: m.candidate_reference_alt(role, &session),
+            url: image_url(&session, role),
+            oid: String::new(),
+            download_name: format!("{session}-{role}.bin"),
+        })
+        .collect::<Vec<_>>();
+    let shown = group.candidates.len();
+    let candidates = group
+        .candidates
+        .into_iter()
+        .map(|summary| CandidateView {
+            opened: summary.session == session,
+            image_url: image_url(&summary.session, "ai-output"),
+            image_alt: m.candidate_output_alt(&summary.session),
+            summary: SessionSummaryView::new(m, summary),
+        })
+        .collect::<Vec<_>>();
+    let limits = m.candidates_limits(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES);
+    let shown_note = if group.matched > shown {
+        m.candidates_shown(shown, group.matched)
+    } else {
+        String::new()
+    };
+    let comparison_note = if group.comparison_limited {
+        m.candidates_comparison_limited(MAX_CREATOR_SESSION_SUMMARIES)
+    } else {
+        String::new()
+    };
+    render_template(
+        &state,
+        m,
+        CandidatesTemplate {
+            m,
+            page_title: m.candidates.page_title,
+            token: state.security.token(),
+            project_key: &project_key,
+            project_label: &project_label,
+            session: &session,
+            references_available: group.references_available,
+            references: &references,
+            candidates: &candidates,
+            limits: &limits,
+            shown_note: &shown_note,
+            comparison_note: &comparison_note,
         },
     )
 }

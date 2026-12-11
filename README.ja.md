@@ -69,7 +69,7 @@ synapse serve --project "demo=$HOME/SynapseGit/demo"
 | やりたいこと | 読む資料 |
 |---|---|
 | エージェントに候補の準備や記録の読み返しを頼む | [AIエージェント向けガイド](./docs/ai_agent_guide.ja.md) |
-| 生成時のプロンプトを控える、気になる箇所にピンを付ける、同じ参照画像で別案を試す | [クリエイター向け操作ガイド](./docs/creator_workflow.md) |
+| 生成時のプロンプトを控える、気になる箇所にピンを付ける、同じ参照画像で別案を試す、候補を並べて比較する | [クリエイター向け操作ガイド](./docs/creator_workflow.md) |
 | 作品の経緯を人に見せるために、公開用の文章と閲覧用ファイルを用意する | [公開用の制作ノート](./docs/presentation_sidecar.md) |
 | 記録をバックアップ・復元する | [ローカルアプリの運用手順](./deploy/local/README.md) ／ [CLIリファレンス](./docs/cli_reference.md) |
 | 技術仕様やライブラリの機能を調べる | [Core Protocol](./spec/core/v0.1/README.md) ／ [実装の範囲](./docs/implementation_boundaries.md) ／ [資料一覧](./docs/README.md) |

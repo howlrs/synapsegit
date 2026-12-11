@@ -44,6 +44,9 @@ pub const MAX_CREATOR_SESSIONS: usize = 50_000;
 /// The dashboard reads no more than this many ref-selected rows. Each visible
 /// persisted row receives at most six unverified structured CAS reads.
 pub const MAX_CREATOR_SESSION_SUMMARIES: usize = 200;
+/// The candidate comparison page shows at most this many sessions, including
+/// the opened one. Each shown AI output is a separate verified image read.
+pub const MAX_CREATOR_CANDIDATES: usize = 6;
 pub const IMAGE_RESPONSE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_PENDING_CREATOR_SESSIONS: usize = 64;
 pub const MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT: usize = 8;
@@ -1557,6 +1560,55 @@ impl LocalService {
         Ok(derived)
     }
 
+    /// Group the sessions that record the same Original and Current Blob OIDs
+    /// as `session`, for side-by-side display of their AI outputs.
+    ///
+    /// The grouping is an unverified overview with the dashboard's bounds: it
+    /// compares only the dashboard rows (at most
+    /// [`MAX_CREATOR_SESSION_SUMMARIES`]), reads at most a Commit and its Tree
+    /// per row, and adds the usual overview fields only to the returned
+    /// candidates (at most [`MAX_CREATOR_CANDIDATES`]). It builds no report and
+    /// grants no authority; the opened session comes first even when it is
+    /// older than the compared rows.
+    pub fn creator_session_candidates(
+        &self,
+        project_key: &str,
+        session: &str,
+    ) -> Result<CreatorCandidateGroup, ServiceError> {
+        if !is_slug(session) {
+            return Err(ServiceError::session_not_found());
+        }
+        let repository = self.open_repository(project_key)?;
+        let snapshot = capture_snapshot(&repository)?;
+        let sessions = self.dashboard_sessions_with_pending(&repository, &snapshot, project_key)?;
+        let opened = sessions
+            .iter()
+            .find(|summary| summary.session == session)
+            .cloned()
+            .ok_or_else(ServiceError::session_not_found)?;
+        let comparison_limited = sessions.len() > MAX_CREATOR_SESSION_SUMMARIES;
+        let rows = display_session_summaries(sessions);
+        let compared = rows.len();
+        let references = shallow_reference_images(&repository, &opened);
+        let references_available = references.is_some();
+        let (mut candidates, matched) = match references {
+            Some(references) => group_candidates(opened, rows, |row| {
+                shallow_reference_images(&repository, row).as_ref() == Some(&references)
+            }),
+            None => (vec![opened], 1),
+        };
+        enrich_display_session_summaries(&repository, &mut candidates);
+        Ok(CreatorCandidateGroup {
+            snapshot: snapshot_context(&snapshot, None),
+            session: session.to_owned(),
+            references_available,
+            candidates,
+            matched,
+            compared,
+            comparison_limited,
+        })
+    }
+
     /// Build the session detail and, when incomplete, its structured
     /// diagnostic from one exact Ref snapshot for server-rendered views.
     pub fn get_creator_session_with_diagnostic(
@@ -2554,6 +2606,62 @@ fn shallow_source_from_activity(activity: &serde_json::Value) -> Option<String> 
     })
 }
 
+/// Read the Original and Current Blob OIDs named by a session head's Tree.
+///
+/// Every creator Commit keeps the base checkpoint's `original.image` and
+/// `current.image` entries: the Proposal Tree extends the base Tree, and a
+/// Decision selects one of the two. So any head identifies the references a
+/// session was created from. This reads at most the Commit and its Tree and is
+/// an unverified grouping hint only.
+fn shallow_reference_images(
+    repository: &Repository,
+    summary: &CreatorSessionSummary,
+) -> Option<(String, String)> {
+    let head = summary
+        .decision_head
+        .as_deref()
+        .or(summary.proposal_head.as_deref())?;
+    let commit = read_pending_json(repository, head).ok()?;
+    if commit.get("object_type")?.as_str()? != "commit" {
+        return None;
+    }
+    let tree = read_pending_json(repository, commit.get("snapshot")?.as_str()?).ok()?;
+    if tree.get("object_type")?.as_str()? != "tree" {
+        return None;
+    }
+    let entries = tree.get("entries")?.as_object()?;
+    let blob = |name: &str| {
+        let entry = entries.get(name)?;
+        if entry.get("entry_kind")?.as_str()? != "blob" {
+            return None;
+        }
+        entry.get("oid")?.as_str().map(str::to_owned)
+    };
+    Some((blob("original.image")?, blob("current.image")?))
+}
+
+/// Put the opened session first, then every other row that `same_references`
+/// accepts, in row order, up to [`MAX_CREATOR_CANDIDATES`]. The count includes
+/// matching rows beyond the cap and the opened session itself.
+fn group_candidates(
+    opened: CreatorSessionSummary,
+    rows: Vec<CreatorSessionSummary>,
+    mut same_references: impl FnMut(&CreatorSessionSummary) -> bool,
+) -> (Vec<CreatorSessionSummary>, usize) {
+    let mut matched = 1;
+    let mut candidates = vec![opened];
+    for row in rows {
+        if row.session == candidates[0].session || !same_references(&row) {
+            continue;
+        }
+        matched += 1;
+        if candidates.len() < MAX_CREATOR_CANDIDATES {
+            candidates.push(row);
+        }
+    }
+    (candidates, matched)
+}
+
 fn diagnostic_from_fixed_summary(
     snapshot: &RefSnapshot,
     summary: CreatorSessionSummary,
@@ -3485,6 +3593,47 @@ mod tests {
                 .iter()
                 .any(|row| row.session == "zz-restarted")
         );
+    }
+
+    #[test]
+    fn candidates_put_the_opened_session_first_and_count_matches_beyond_the_cap() {
+        let rows = (0..10)
+            .map(|index| summary(format!("row-{index}"), None, None))
+            .collect::<Vec<_>>();
+        let same = |row: &CreatorSessionSummary| row.session != "row-1";
+        // The opened session is older than every compared row.
+        let opened = summary("opened".into(), None, None);
+        let (candidates, matched) = group_candidates(opened, rows.clone(), same);
+        assert_eq!(matched, 10);
+        assert_eq!(candidates.len(), MAX_CREATOR_CANDIDATES);
+        assert_eq!(
+            candidates
+                .iter()
+                .map(|row| row.session.as_str())
+                .collect::<Vec<_>>(),
+            ["opened", "row-0", "row-2", "row-3", "row-4", "row-5"]
+        );
+
+        // An opened row inside the compared rows is neither repeated nor
+        // counted twice, and the comparison is never asked about itself.
+        let opened = rows[3].clone();
+        let (candidates, matched) = group_candidates(opened, rows.clone(), |row| {
+            assert_ne!(row.session, "row-3");
+            same(row)
+        });
+        assert_eq!(matched, 9);
+        assert_eq!(candidates[0].session, "row-3");
+        assert_eq!(
+            candidates
+                .iter()
+                .filter(|row| row.session == "row-3")
+                .count(),
+            1
+        );
+
+        let (candidates, matched) = group_candidates(rows[0].clone(), rows.clone(), |_| false);
+        assert_eq!(matched, 1);
+        assert_eq!(candidates.len(), 1);
     }
 
     #[test]
