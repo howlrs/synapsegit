@@ -16,9 +16,11 @@ milestone.
   sessions share its Original and Current, and each candidate links back to its
   own session page, where Adopt, Reject, and Defer are recorded as before. The
   page changes no records, picks no candidate, and does not align or diff the
-  images. The grouping is an unverified overview: it compares only the up to
-  200 sessions in the session list and shows at most six candidates, and each
-  image is a verified read that starts as it scrolls into view.
+  images. The grouping is an unverified overview: the opened session is
+  compared only with the sessions in the session list (at most 200), at most
+  six candidates are shown and the link says when more match, and each image
+  is a verified read that starts as it scrolls into view. As on session pages,
+  damage anywhere in the repository stops the images until `synapse repair`.
 
 ### Changed
 

@@ -949,6 +949,16 @@ tbody tr:hover {
   overflow-wrap: anywhere;
 }
 
+/* Session names (up to 64 characters) and subjects (up to 500 bytes) may have
+   no break opportunity; break them anywhere rather than clip them in a card
+   or push the breadcrumb past a narrow screen. */
+.candidate-breadcrumbs li,
+.candidate-card figcaption {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 [data-synapse-image-download] {
   margin-block: var(--space-3);
 }

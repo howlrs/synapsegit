@@ -865,6 +865,14 @@ impl LocalService {
         }
     }
 
+    /// Return one catalog project without opening its repository.
+    pub fn project(&self, project_key: &str) -> Result<ProjectSummary, ServiceError> {
+        Ok(project_summary(
+            self.entry(project_key)?,
+            self.archive_root.is_some(),
+        ))
+    }
+
     pub fn project_status(&self, project_key: &str) -> Result<ProjectStatus, ServiceError> {
         let entry = self.entry(project_key)?;
         let repository = open_repository(entry)?;
@@ -1575,6 +1583,33 @@ impl LocalService {
         project_key: &str,
         session: &str,
     ) -> Result<CreatorCandidateGroup, ServiceError> {
+        let (repository, mut group) =
+            self.group_creator_session_candidates(project_key, session)?;
+        enrich_display_session_summaries(&repository, &mut group.candidates);
+        Ok(group)
+    }
+
+    /// Count the sessions [`Self::creator_session_candidates`] would match,
+    /// including `session`, without reading the candidates' overview fields.
+    ///
+    /// The count is the same unverified, bounded hint; it is 1 when the opened
+    /// session's references cannot be read.
+    pub fn creator_session_candidate_count(
+        &self,
+        project_key: &str,
+        session: &str,
+    ) -> Result<usize, ServiceError> {
+        Ok(self
+            .group_creator_session_candidates(project_key, session)?
+            .1
+            .matched)
+    }
+
+    fn group_creator_session_candidates(
+        &self,
+        project_key: &str,
+        session: &str,
+    ) -> Result<(Repository, CreatorCandidateGroup), ServiceError> {
         if !is_slug(session) {
             return Err(ServiceError::session_not_found());
         }
@@ -1591,14 +1626,13 @@ impl LocalService {
         let compared = rows.len();
         let references = shallow_reference_images(&repository, &opened);
         let references_available = references.is_some();
-        let (mut candidates, matched) = match references {
+        let (candidates, matched) = match references {
             Some(references) => group_candidates(opened, rows, |row| {
                 shallow_reference_images(&repository, row).as_ref() == Some(&references)
             }),
             None => (vec![opened], 1),
         };
-        enrich_display_session_summaries(&repository, &mut candidates);
-        Ok(CreatorCandidateGroup {
+        let group = CreatorCandidateGroup {
             snapshot: snapshot_context(&snapshot, None),
             session: session.to_owned(),
             references_available,
@@ -1606,7 +1640,8 @@ impl LocalService {
             matched,
             compared,
             comparison_limited,
-        })
+        };
+        Ok((repository, group))
     }
 
     /// Build the session detail and, when incomplete, its structured
@@ -2621,11 +2656,36 @@ fn shallow_reference_images(
         .decision_head
         .as_deref()
         .or(summary.proposal_head.as_deref())?;
-    let commit = read_pending_json(repository, head).ok()?;
+    reference_images_from_head(head, |oid| read_pending_json(repository, oid).ok())
+}
+
+/// The object family an OID names, from its lexical prefix only. The store
+/// validates the complete OID again before any read.
+fn oid_has_kind(oid: &str, kind: &str) -> bool {
+    oid.split_once(':')
+        .is_some_and(|(prefix, _)| prefix == kind)
+}
+
+/// Follow `head` to its Tree through `read`, checking each OID's family
+/// before reading it, so a malformed Commit that names a Blob or a Record as
+/// its snapshot never makes this hint read that object. The two grouping keys
+/// are compared, not read, and must name Blobs.
+fn reference_images_from_head(
+    head: &str,
+    mut read: impl FnMut(&str) -> Option<serde_json::Value>,
+) -> Option<(String, String)> {
+    if !oid_has_kind(head, "commit") {
+        return None;
+    }
+    let commit = read(head)?;
     if commit.get("object_type")?.as_str()? != "commit" {
         return None;
     }
-    let tree = read_pending_json(repository, commit.get("snapshot")?.as_str()?).ok()?;
+    let tree_oid = commit.get("snapshot")?.as_str()?;
+    if !oid_has_kind(tree_oid, "tree") {
+        return None;
+    }
+    let tree = read(tree_oid)?;
     if tree.get("object_type")?.as_str()? != "tree" {
         return None;
     }
@@ -2635,7 +2695,8 @@ fn shallow_reference_images(
         if entry.get("entry_kind")?.as_str()? != "blob" {
             return None;
         }
-        entry.get("oid")?.as_str().map(str::to_owned)
+        let oid = entry.get("oid")?.as_str()?;
+        oid_has_kind(oid, "blob").then(|| oid.to_owned())
     };
     Some((blob("original.image")?, blob("current.image")?))
 }
@@ -3634,6 +3695,81 @@ mod tests {
         let (candidates, matched) = group_candidates(rows[0].clone(), rows.clone(), |_| false);
         assert_eq!(matched, 1);
         assert_eq!(candidates.len(), 1);
+    }
+
+    #[test]
+    fn reference_images_check_each_oid_family_before_reading_it() {
+        let oid = |kind: &str, fill: char| {
+            format!("{kind}:sg-oid-v1:sha256:{}", fill.to_string().repeat(64))
+        };
+        let commit =
+            |snapshot: &str| serde_json::json!({ "object_type": "commit", "snapshot": snapshot });
+        let tree = |original: &str, current: &str| {
+            serde_json::json!({
+                "object_type": "tree",
+                "entries": {
+                    "original.image": { "entry_kind": "blob", "oid": original },
+                    "current.image": { "entry_kind": "blob", "oid": current },
+                },
+            })
+        };
+        let resolve = |head: &str, objects: &BTreeMap<String, serde_json::Value>| {
+            let mut reads = Vec::new();
+            let references = reference_images_from_head(head, |oid| {
+                reads.push(oid.to_owned());
+                objects.get(oid).cloned()
+            });
+            (references, reads)
+        };
+        let head = oid("commit", 'a');
+        let tree_oid = oid("tree", 'b');
+        let original = oid("blob", 'c');
+        let current = oid("blob", 'd');
+        let valid = BTreeMap::from([
+            (head.clone(), commit(&tree_oid)),
+            (tree_oid.clone(), tree(&original, &current)),
+        ]);
+        let (references, reads) = resolve(&head, &valid);
+        assert_eq!(references, Some((original.clone(), current.clone())));
+        assert_eq!(reads, [head.clone(), tree_oid.clone()]);
+
+        // A head or snapshot of the wrong family is skipped without reading
+        // it, so a large Blob named there is never loaded.
+        let large_blob = oid("blob", 'e');
+        for (opened, objects) in [
+            (large_blob.clone(), BTreeMap::new()),
+            (
+                head.clone(),
+                BTreeMap::from([(head.clone(), commit(&large_blob))]),
+            ),
+            (
+                head.clone(),
+                BTreeMap::from([(head.clone(), commit(&oid("record", 'f')))]),
+            ),
+        ] {
+            let (references, reads) = resolve(&opened, &objects);
+            assert_eq!(references, None);
+            assert!(
+                reads.iter().all(|read| oid_has_kind(read, "commit")),
+                "{reads:?}"
+            );
+        }
+
+        // Grouping keys must name Blobs and both must be present.
+        for broken in [
+            tree(&oid("commit", 'c'), &current),
+            tree(&original, &oid("tree", 'd')),
+            serde_json::json!({
+                "object_type": "tree",
+                "entries": { "original.image": { "entry_kind": "blob", "oid": original } },
+            }),
+        ] {
+            let objects = BTreeMap::from([
+                (head.clone(), commit(&tree_oid)),
+                (tree_oid.clone(), broken),
+            ]);
+            assert_eq!(resolve(&head, &objects).0, None);
+        }
     }
 
     #[test]

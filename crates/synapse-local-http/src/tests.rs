@@ -3690,6 +3690,12 @@ async fn candidate_comparison_shows_only_sessions_with_the_same_references() {
         5,
         "two shared references and three AI outputs"
     );
+    // A lazy image's later failure is announced from its own card.
+    assert_eq!(
+        html.matches("data-synapse-image-status class=\"muted\" role=\"status\"")
+            .count(),
+        5
+    );
     // The grouping is labelled unverified, its bounds are stated, and the
     // page offers no write.
     assert!(html.contains("data-candidates-unverified"));
@@ -3754,7 +3760,11 @@ async fn session_page_links_to_candidates_only_when_others_share_its_references(
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("href=\"/projects/demo/creator-sessions/candidate-a/candidates\""));
     assert!(html.contains("同じOriginal／Currentの候補2件を並べて比較"));
-    assert!(html.contains("件数は未検証の概要から数えています。"));
+    assert!(
+        html.contains(
+            "件数は、セッション一覧に入る最大200件と比べた未検証の概要から数えています。"
+        )
+    );
 
     let (status, html) =
         page_html(&app, "/projects/demo/creator-sessions/other-current", None).await;
@@ -3800,4 +3810,198 @@ async fn candidate_comparison_states_how_many_matches_it_does_not_show() {
     assert_eq!(order[0], "candidate-0");
     assert!(html.contains("data-candidate-shown"));
     assert!(html.contains("7件のうち6件を表示しています。"));
+
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/candidate-0", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("同じOriginal／Currentの候補を並べて比較（7件中6件を表示）"));
+    let (_, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(html.contains("Compare candidates with the same Original and Current (6 of 7 shown)"));
+}
+
+fn ref_head(repository: &synapse_core::Repository, name: &str) -> String {
+    repository
+        .refs()
+        .snapshot()
+        .unwrap()
+        .refs
+        .into_iter()
+        .find(|reference| reference.name == name)
+        .unwrap()
+        .head
+}
+
+/// Point a new session's Ref pair at the heads of `source`, as if it had been
+/// recorded from the same references. Creating hundreds of real sessions in a
+/// test would take minutes.
+fn publish_session_copy(repository: &mut synapse_core::Repository, source: &str, session: &str) {
+    for prefix in ["proposal/creator-agent", "decision/creator"] {
+        let head = ref_head(repository, &format!("{prefix}/{source}"));
+        repository
+            .update_ref(synapse_sqlite::RefUpdate {
+                ref_name: &format!("{prefix}/{session}"),
+                expected_head: None,
+                new_head: &head,
+                metadata: synapse_sqlite::ReflogMetadata::at(1),
+            })
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn candidate_comparison_compares_only_the_session_list_window_and_says_so() {
+    let (directory, app) = test_app_with_candidates(&[("opened-oldest", "shared")]);
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    // Older than every copy below, so outside the 200 newest rows, but with
+    // the same references: it must be neither compared nor counted.
+    publish_session_copy(&mut repository, "opened-oldest", "outside-window");
+    for index in 0..synapse_local_service::MAX_CREATOR_SESSION_SUMMARIES {
+        publish_session_copy(
+            &mut repository,
+            "opened-oldest",
+            &format!("copy-{index:03}"),
+        );
+    }
+    drop(repository);
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/opened-oldest/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    // The opened session comes first although it is outside the window.
+    assert_eq!(order[0], "opened-oldest");
+    assert!(
+        order[1..]
+            .iter()
+            .all(|session| session.starts_with("copy-"))
+    );
+    assert!(!html.contains("outside-window"));
+    // 200 compared rows plus the opened session; the matching session just
+    // outside the window is not counted.
+    assert!(html.contains("201件のうち6件を表示しています。"));
+    assert!(html.contains("data-candidate-comparison-limited"));
+    assert!(html.contains("このプロジェクトには200件を超えるセッションがあるため"));
+
+    let (status, html) =
+        page_html(&app, "/projects/demo/creator-sessions/opened-oldest", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("同じOriginal／Currentの候補を並べて比較（201件中6件を表示）"));
+}
+
+/// Publish a decision Ref for `session` whose head copies the base checkpoint
+/// of `source` with a Tree that lacks `missing_entry`. The closure stays
+/// valid, so the repository still verifies; only the grouping key is absent.
+fn publish_session_without_entry(
+    repository: &mut synapse_core::Repository,
+    source: &str,
+    session: &str,
+    missing_entry: &str,
+) {
+    let read = |repository: &synapse_core::Repository, oid: &str| -> serde_json::Value {
+        serde_json::from_slice(&repository.objects().read_raw(oid).unwrap().unwrap()).unwrap()
+    };
+    let decision = read(
+        repository,
+        &ref_head(repository, &format!("decision/creator/{source}")),
+    );
+    let mut base = read(repository, decision["parents"][0].as_str().unwrap());
+    let mut tree = read(repository, base["snapshot"].as_str().unwrap());
+    tree["entries"]
+        .as_object_mut()
+        .unwrap()
+        .remove(missing_entry)
+        .unwrap();
+    base["snapshot"] = repository
+        .put_object(&serde_json::to_vec(&tree).unwrap())
+        .unwrap()
+        .oid
+        .into();
+    let head = repository
+        .put_object(&serde_json::to_vec(&base).unwrap())
+        .unwrap()
+        .oid;
+    repository
+        .update_ref(synapse_sqlite::RefUpdate {
+            ref_name: &format!("decision/creator/{session}"),
+            expected_head: None,
+            new_head: &head,
+            metadata: synapse_sqlite::ReflogMetadata::at(1),
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn candidate_cards_show_only_recorded_decisions_and_missing_references_degrade() {
+    let (directory, app) =
+        test_app_with_candidates(&[("decided-a", "shared"), ("decided-b", "shared")]);
+    // An interrupted proposal with the same references has no decision.
+    let original = directory.0.join("candidate-original.png");
+    let current = directory.0.join("interrupted-current.png");
+    let ai_output = directory.0.join("interrupted-ai-output.gif");
+    fs::write(&current, "\x7fPNG shared").unwrap();
+    fs::write(&ai_output, "GIF89ainterrupted").unwrap();
+    drop(
+        begin_creator_session(&CreatorBeginOptions {
+            repository: directory.0.join("repository"),
+            session: "interrupted".into(),
+            original_image: original,
+            current_image: current,
+            ai_output,
+            subject_label: "Interrupted candidate".into(),
+            creator_name: "Test creator".into(),
+        })
+        .unwrap(),
+    );
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    publish_session_without_entry(&mut repository, "decided-a", "no-current", "current.image");
+    drop(repository);
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/decided-a/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), 3, "{order:?}");
+    assert!(order.contains(&"interrupted"));
+    assert!(!order.contains(&"no-current"));
+    let card = |session: &str| {
+        let start = html.find(&format!("data-candidate=\"{session}\"")).unwrap();
+        let end = html[start..].find("</figure>").unwrap() + start;
+        html[start..end].to_owned()
+    };
+    let interrupted = card("interrupted");
+    assert!(interrupted.contains("未完了"));
+    assert!(!interrupted.contains("取得できません</p>"));
+    assert!(interrupted.contains("未完了</span></p>"), "{interrupted}");
+    assert!(card("decided-b").contains("完了</span> 保留</p>"));
+
+    // Without readable references nothing is grouped, no image is requested,
+    // and both pages still render.
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/no-current/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("data-candidate-references-unavailable"));
+    assert!(html.contains("このセッションのOriginalとCurrentを概要から読み取れない"));
+    assert!(!html.contains("data-synapse-image"));
+    assert!(!html.contains("references-heading"));
+    assert!(candidate_order(&html).is_empty());
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/no-current", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("data-candidates-link"));
 }

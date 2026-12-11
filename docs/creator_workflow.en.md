@@ -226,8 +226,10 @@ and Current. The comparison shows the shared Original and Current once and
 each candidate's AI output side by side. Open a candidate by its session name
 to record Adopt, Reject, or Defer as usual. The page only displays: it changes
 no records, picks no candidate, and performs no registration or difference
-analysis. The grouping is an unverified overview that compares only the up to
-200 sessions in the session list and shows at most six.
+analysis. The grouping is an unverified overview. The opened session is
+compared only with the sessions in the session list (at most 200), and at
+most six candidates are shown, the opened session first. When more match, the
+link says "(6 of N shown)".
 
 ## Bring in a script-output candidate through Inbox
 

@@ -27,7 +27,7 @@ use crate::templates::{
 use crate::views::{
     ArchiveView, CandidateView, HttpFailure, ImageView, ProjectCardView, RefView, ReflogView,
     SessionPageView, SessionSummaryView, archive_checksum_preview, archive_state_label,
-    archive_state_tone, project_state_label, project_state_tone,
+    archive_state_tone, candidate_decision_text, project_state_label, project_state_tone,
 };
 
 pub(crate) const MAX_DECISION_JSON_BYTES: usize = 8 * 1024;
@@ -1393,8 +1393,8 @@ pub(crate) async fn session_page(
             // The comparison link is an optional unverified hint: a failed
             // grouping read hides the link instead of failing the verified page.
             let candidate_count = service
-                .creator_session_candidates(&project.project_key, &session_for_read)
-                .map_or(0, |group| group.matched);
+                .creator_session_candidate_count(&project.project_key, &session_for_read)
+                .unwrap_or(0);
             Ok((
                 project.display_label,
                 detail,
@@ -1419,6 +1419,11 @@ pub(crate) async fn session_page(
         };
 
     let view = SessionPageView::new(m, &project_key, &session, detail, diagnostic);
+    let candidates_link = if candidate_count > 1 {
+        m.candidates_link(candidate_count, MAX_CREATOR_CANDIDATES)
+    } else {
+        String::new()
+    };
     render_template(
         &state,
         m,
@@ -1471,7 +1476,7 @@ pub(crate) async fn session_page(
             report_proposal_head: &view.report_proposal_head,
             report_decision_head: &view.report_decision_head,
             derived_sessions: &derived_sessions,
-            candidate_count,
+            candidates_link: &candidates_link,
         },
     )
 }
@@ -1489,9 +1494,11 @@ pub(crate) async fn candidates_page(
     let session_for_read = session.clone();
     let (project_label, group) =
         match run_blocking(state.clone(), Some(project_key.clone()), move |service| {
-            let project = service.project_status(&project_key_for_read)?.project;
+            // The grouping validates the session name before any read. The
+            // label comes from the startup catalog, not a project-wide scan.
             let group =
-                service.creator_session_candidates(&project.project_key, &session_for_read)?;
+                service.creator_session_candidates(&project_key_for_read, &session_for_read)?;
+            let project = service.project(&project_key_for_read)?;
             Ok((project.display_label, group))
         })
         .await
@@ -1530,6 +1537,7 @@ pub(crate) async fn candidates_page(
             opened: summary.session == session,
             image_url: image_url(&summary.session, "ai-output"),
             image_alt: m.candidate_output_alt(&summary.session),
+            decision_text: candidate_decision_text(m, &summary),
             summary: SessionSummaryView::new(m, summary),
         })
         .collect::<Vec<_>>();

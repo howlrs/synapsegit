@@ -111,9 +111,9 @@ pub(crate) struct SessionTemplate<'a> {
     pub(crate) report_proposal_head: &'a str,
     pub(crate) report_decision_head: &'a str,
     pub(crate) derived_sessions: &'a [String],
-    /// Sessions with the same Original and Current in the unverified
-    /// overview, including this one; the comparison link needs at least two.
-    pub(crate) candidate_count: usize,
+    /// The comparison link text; empty unless another session records the
+    /// same Original and Current in the unverified overview.
+    pub(crate) candidates_link: &'a str,
 }
 
 #[derive(Template)]

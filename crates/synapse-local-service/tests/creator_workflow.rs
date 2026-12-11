@@ -972,11 +972,17 @@ fn candidates_group_only_sessions_with_the_same_original_and_current() {
         .unwrap();
     assert_eq!(group.session, "derived");
     assert!(group.references_available);
-    assert_eq!(candidate_names(&group)[0], "derived");
-    let mut names = candidate_names(&group);
-    names.sort_unstable();
-    assert_eq!(names, ["derived", "source", "upload"]);
+    // The opened session first, then pending reviews, then the most recently
+    // updated: `source` was decided before `upload` began.
+    assert_eq!(candidate_names(&group), ["derived", "upload", "source"]);
     assert_eq!(group.matched, 3);
+    // The session page's count-only path agrees without reading overviews.
+    assert_eq!(
+        service
+            .creator_session_candidate_count("project", "derived")
+            .unwrap(),
+        3
+    );
     assert_eq!(group.compared, 5);
     assert!(!group.comparison_limited);
     // Candidates carry the dashboard's unverified overview fields.
@@ -998,11 +1004,24 @@ fn candidates_group_only_sessions_with_the_same_original_and_current() {
             .unwrap();
         assert_eq!(candidate_names(&alone), [session]);
         assert_eq!(alone.matched, 1);
+        assert_eq!(
+            service
+                .creator_session_candidate_count("project", session)
+                .unwrap(),
+            1
+        );
     }
     for session in ["missing", "Not-A-Slug", ""] {
         assert_eq!(
             service
                 .creator_session_candidates("project", session)
+                .unwrap_err()
+                .code(),
+            "creator_session_not_found"
+        );
+        assert_eq!(
+            service
+                .creator_session_candidate_count("project", session)
                 .unwrap_err()
                 .code(),
             "creator_session_not_found"
@@ -1025,10 +1044,8 @@ fn candidates_group_only_sessions_with_the_same_original_and_current() {
     let group = restarted
         .creator_session_candidates("project", "source")
         .unwrap();
-    assert_eq!(candidate_names(&group)[0], "source");
-    let mut names = candidate_names(&group);
-    names.sort_unstable();
-    assert_eq!(names, ["derived", "source", "upload"]);
+    // Without pending overlays every row is ordered by its latest Ref update.
+    assert_eq!(candidate_names(&group), ["source", "derived", "upload"]);
     assert!(
         group.candidates[1..]
             .iter()
@@ -1054,13 +1071,177 @@ fn candidates_are_capped_and_count_every_compared_match() {
     let group = service
         .creator_session_candidates("project", "candidate-0")
         .unwrap();
+    // The opened (oldest) session first, then the newest pending reviews.
+    assert_eq!(
+        candidate_names(&group),
+        [
+            "candidate-0",
+            "candidate-6",
+            "candidate-5",
+            "candidate-4",
+            "candidate-3",
+            "candidate-2"
+        ]
+    );
     assert_eq!(
         group.candidates.len(),
         synapse_local_service::MAX_CREATOR_CANDIDATES
     );
-    assert_eq!(group.candidates[0].session, "candidate-0");
     assert_eq!(group.matched, total);
     assert_eq!(group.compared, total);
+    assert_eq!(
+        service
+            .creator_session_candidate_count("project", "candidate-0")
+            .unwrap(),
+        total
+    );
+}
+
+/// Publish a decision Ref for `session` whose head copies `base_head` with a
+/// Tree that lacks `missing_entry`. The closure stays valid, so the repository
+/// still passes verification; only the grouping references are absent.
+fn publish_session_without_entry(
+    repository_path: &Path,
+    base_head: &str,
+    session: &str,
+    missing_entry: &str,
+) {
+    let mut repository = Repository::open(repository_path).unwrap();
+    let read = |oid: &str| -> serde_json::Value {
+        serde_json::from_slice(&repository.objects().read_raw(oid).unwrap().unwrap()).unwrap()
+    };
+    let mut commit = read(base_head);
+    let mut tree = read(commit["snapshot"].as_str().unwrap());
+    tree["entries"]
+        .as_object_mut()
+        .unwrap()
+        .remove(missing_entry)
+        .unwrap();
+    let tree_oid = repository
+        .put_object(&serde_json::to_vec(&tree).unwrap())
+        .unwrap()
+        .oid;
+    commit["snapshot"] = tree_oid.into();
+    let head = repository
+        .put_object(&serde_json::to_vec(&commit).unwrap())
+        .unwrap()
+        .oid;
+    repository
+        .update_ref(RefUpdate {
+            ref_name: &format!("decision/creator/{session}"),
+            expected_head: None,
+            new_head: &head,
+            metadata: ReflogMetadata::at(10_000),
+        })
+        .unwrap();
+}
+
+#[test]
+fn unreadable_or_missing_references_group_nothing_and_leave_other_groups_intact() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("broken-references");
+    let service = service(&repository);
+    for session in ["intact-a", "intact-b", "lost-head", "lost-tree"] {
+        let pending = service
+            .begin_creator_session("project", "instance", begin_request(&temporary, session))
+            .unwrap();
+        service
+            .decide_creator_session(
+                "project",
+                session,
+                "instance",
+                decision(&pending.review_id, CreatorDecision::Defer),
+            )
+            .unwrap();
+    }
+    // The Proposal Commit's parent is the base checkpoint.
+    let base_head = {
+        let snapshot = Repository::open(&repository)
+            .unwrap()
+            .refs()
+            .snapshot()
+            .unwrap();
+        let proposal = snapshot
+            .refs
+            .iter()
+            .find(|reference| reference.name == "proposal/creator-agent/intact-a")
+            .unwrap()
+            .head
+            .clone();
+        let commit: serde_json::Value = serde_json::from_slice(
+            &Repository::open(&repository)
+                .unwrap()
+                .objects()
+                .read_raw(&proposal)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        commit["parents"][0].as_str().unwrap().to_owned()
+    };
+    for (session, entry) in [
+        ("no-original", "original.image"),
+        ("no-current", "current.image"),
+    ] {
+        publish_session_without_entry(&repository, &base_head, session, entry);
+    }
+    // Remove the decision Commit of one session and the decision Tree of
+    // another. The bytes are gone, so the shallow read cannot follow them.
+    let object_path = |oid: &str| {
+        let (kind, digest) = oid.split_once(":sg-oid-v1:sha256:").unwrap();
+        repository
+            .join("cas/objects")
+            .join(kind)
+            .join(&digest[..2])
+            .join(&digest[2..])
+    };
+    let snapshot = Repository::open(&repository)
+        .unwrap()
+        .refs()
+        .snapshot()
+        .unwrap();
+    let decision_head = |session: &str| {
+        snapshot
+            .refs
+            .iter()
+            .find(|reference| reference.name == format!("decision/creator/{session}"))
+            .unwrap()
+            .head
+            .clone()
+    };
+    fs::remove_file(object_path(&decision_head("lost-head"))).unwrap();
+    let lost_tree_commit: serde_json::Value = serde_json::from_slice(
+        &Repository::open(&repository)
+            .unwrap()
+            .objects()
+            .read_raw(&decision_head("lost-tree"))
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    fs::remove_file(object_path(lost_tree_commit["snapshot"].as_str().unwrap())).unwrap();
+
+    for session in ["no-original", "no-current", "lost-head", "lost-tree"] {
+        let group = service
+            .creator_session_candidates("project", session)
+            .unwrap();
+        assert!(!group.references_available, "{session}");
+        assert_eq!(candidate_names(&group), [session]);
+        assert_eq!(group.matched, 1, "{session}");
+        assert_eq!(
+            service
+                .creator_session_candidate_count("project", session)
+                .unwrap(),
+            1,
+            "{session}"
+        );
+    }
+    // Broken rows never join another group.
+    let intact = service
+        .creator_session_candidates("project", "intact-a")
+        .unwrap();
+    assert!(intact.references_available);
+    assert_eq!(candidate_names(&intact), ["intact-a", "intact-b"]);
 }
 
 #[test]

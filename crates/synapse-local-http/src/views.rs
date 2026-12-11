@@ -649,6 +649,21 @@ pub(crate) struct CandidateView {
     pub(crate) opened: bool,
     pub(crate) image_url: String,
     pub(crate) image_alt: String,
+    /// Empty when no decision has been recorded.
+    pub(crate) decision_text: String,
+}
+
+/// The recorded decision of a candidate. A session awaiting review or left
+/// incomplete has none, so it shows nothing rather than "unavailable"; only a
+/// completed session whose decision cannot be read is marked unavailable.
+pub(crate) fn candidate_decision_text(m: &Messages, summary: &CreatorSessionSummary) -> String {
+    match (summary.disposition.as_deref(), summary.state) {
+        (Some(code), _) => m.value_label(code),
+        (None, CreatorSessionState::Complete) => m.project.unavailable_value.into(),
+        (None, CreatorSessionState::PendingReview | CreatorSessionState::Incomplete) => {
+            String::new()
+        }
+    }
 }
 
 pub(crate) struct ImageView {

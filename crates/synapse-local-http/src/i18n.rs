@@ -572,7 +572,7 @@ message_section! {
         defer_help: "AI outputの採用を保留する判断を記録します。", "Record a decision to defer adopting the AI output.";
         decision_js_hint: "判断を安全に記録するため、このページのJavaScriptが必要です。", "Recording a decision safely needs this page's JavaScript.";
         decision_noscript: "JavaScriptが無効なため、この画面からは判断を記録できません。3つの画像と確認結果は表示できます。", "JavaScript is disabled, so a decision cannot be recorded from this page. The three images and the check results remain readable.";
-        candidates_hint: "件数は未検証の概要から数えています。比較画面から各セッションを開くと、保存された履歴から詳細を確認します。", "The count comes from the unverified overview. Opening a session from the comparison checks its details against the stored history.";
+        candidates_hint: "件数は、セッション一覧に入る最大200件と比べた未検証の概要から数えています。比較画面に表示するのは最大6件です。比較画面から各セッションを開くと、保存された履歴から詳細を確認します。", "The count comes from the unverified overview of at most the 200 sessions in the session list, and the comparison shows at most six. Opening a session from the comparison checks its details against the stored history.";
         derived_heading: "このセッションから派生したセッション", "Sessions derived from this session";
         derived_hint: "未確認の一覧です。派生先を開くと、保存された履歴から詳細を確認します。", "An unverified list. Opening a derived session checks its details against the stored history.";
         pending_description: "このアプリの起動中、人のレビューを待っています。", "Waiting for human review while this app is running.";
@@ -880,14 +880,20 @@ impl Messages {
         }
     }
 
-    /// The session-page link to the candidate comparison.
-    pub(crate) fn candidates_link(&self, count: impl Borrow<usize>) -> String {
-        let count = *count.borrow();
-        match self.locale {
-            Locale::Ja => format!("同じOriginal／Currentの候補{count}件を並べて比較"),
-            Locale::En => {
-                format!("Compare the {count} candidates with the same Original and Current")
+    /// The session-page link to the candidate comparison. When more sessions
+    /// match than the page shows, the link says how many it shows.
+    pub(crate) fn candidates_link(&self, matched: usize, shown_max: usize) -> String {
+        match (self.locale, matched > shown_max) {
+            (Locale::Ja, false) => format!("同じOriginal／Currentの候補{matched}件を並べて比較"),
+            (Locale::Ja, true) => format!(
+                "同じOriginal／Currentの候補を並べて比較（{matched}件中{shown_max}件を表示）"
+            ),
+            (Locale::En, false) => {
+                format!("Compare the {matched} candidates with the same Original and Current")
             }
+            (Locale::En, true) => format!(
+                "Compare candidates with the same Original and Current ({shown_max} of {matched} shown)"
+            ),
         }
     }
 

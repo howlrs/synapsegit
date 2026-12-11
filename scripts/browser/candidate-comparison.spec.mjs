@@ -89,7 +89,8 @@ test("candidates sharing Original and Current are compared side by side and each
   await page.waitForURL("**/creator-sessions/candidate-d/candidates");
   await expect(cards(page)).toHaveCount(4);
   await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
-  await expect(cards(page).first()).toContainText("レビュー待ち");
+  // An undecided candidate shows its state alone, not an "unavailable" decision.
+  await expect(cards(page).first().locator("[data-candidate-state]")).toHaveText("レビュー待ち");
   await expect(page.locator("form")).toHaveCount(0);
 
   await cards(page).first().getByRole("link", { name: "candidate-d", exact: true }).click();
@@ -102,8 +103,29 @@ test("candidates sharing Original and Current are compared side by side and each
   await expect(page.getByRole("heading", { name: "記録した判断", exact: true })).toBeVisible();
   await compareLink(page, 4).click();
   await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
-  await expect(cards(page).first()).toContainText("採用");
-  await expect(cards(page).first()).toContainText("完了");
+  await expect(cards(page).first().locator("[data-candidate-state]")).toHaveText("完了 採用");
+});
+
+test("long session names and subjects wrap inside cards and the breadcrumb on a narrow screen", async ({ page, app }) => {
+  // The longest valid session name and a subject with no break opportunity.
+  const longName = `l${"o".repeat(62)}g`;
+  const longSubject = `Subject${"x".repeat(240)}`;
+  const project = app.projectPath("reviews");
+  for (const [session, aiOutput] of [[longName, output], ["short-name", original]]) {
+    app.cli("creator-run", project, session, original, current, aiOutput,
+      "--subject", longSubject, "--creator", "Browser tester", "--decision", "defer");
+  }
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/${longName}/candidates`);
+  await expect(cards(page)).toHaveCount(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // Cards hide overflow, so check each text box itself rather than the page.
+  const clipped = await page.locator(".candidate-breadcrumbs li, [data-candidate] h3, [data-candidate] [data-candidate-subject]").evaluateAll(
+    (nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent.slice(0, 24)),
+  );
+  expect(clipped).toEqual([]);
+  await expect(page.getByRole("link", { name: longName, exact: true }).first()).toBeVisible();
+  await expectNoAxeViolations(page);
 });
 
 test("AI outputs load only as they come into view, and the page reads in English and without JavaScript", async ({ browser, app }) => {
