@@ -373,6 +373,7 @@ message_section! {
         upload_busy: "ファイルを取り込み、提案を記録しています…", "Importing the files and recording the proposal…";
         upload_success: "提案を記録しました。レビュー画面へ移動します。", "Proposal recorded. Opening the review page.";
         session_hint: "小文字英数字とハイフン、1–64文字。新しい名前で作成します。", "Lowercase letters, digits, and hyphens; 1–64 characters. Use a new name.";
+        default_name_hint: "提案された名前は、この端末の日付をもとに作られ、このページを開いた時点で使われていなかった名前です。変更できます。", "The suggested name uses this device's date and was unused when this page loaded. You can change it.";
         creator_name_hint: "UTF-8で300 bytes以内。", "Up to 300 UTF-8 bytes.";
         subject_hint: "UTF-8で500 bytes以内。", "Up to 500 UTF-8 bytes.";
         preview_note: "ローカルプレビューです。ファイルを選ぶだけでは送信・保存されません。Original／Current／AI outputの取り違えがないか確認してください。", "Local preview only. Choosing a file does not send or save it. Check that Original, Current, and AI output are not mixed up.";

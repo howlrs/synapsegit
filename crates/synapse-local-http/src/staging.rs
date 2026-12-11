@@ -294,7 +294,7 @@ async fn write_file_part(
     file.flush().await.map_err(|_| UploadFailure::Storage)
 }
 
-fn is_session_slug(value: &str) -> bool {
+pub(crate) fn is_session_slug(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= MAX_SESSION_BYTES

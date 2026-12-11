@@ -57,6 +57,21 @@ pub(crate) struct ProjectTemplate<'a> {
     pub(crate) refs: &'a [RefView],
     pub(crate) reflog: &'a [ReflogView],
     pub(crate) sessions: &'a [SessionSummaryView],
+    /// Suggested unused session name for today's UTC date; empty when none.
+    /// The default-name hint is shown only when this is non-empty, until the
+    /// page script picks the device's date.
+    pub(crate) session_default: &'a str,
+    /// JSON map from `YYYY-MM-DD` to a suggested session name or `null`, for
+    /// the page script to pick the device's date; empty when none.
+    pub(crate) session_defaults_by_date: &'a str,
+    /// Space-separated names of the listed sessions, for the Import form's
+    /// already-used notice.
+    pub(crate) listed_sessions: &'a str,
+    /// Suggested unused archive name for today's UTC date; empty when none.
+    pub(crate) archive_default: &'a str,
+    /// JSON map from `YYYY-MM-DD` to a suggested archive name or `null`;
+    /// empty when none.
+    pub(crate) archive_defaults_by_date: &'a str,
 }
 
 #[derive(Template)]

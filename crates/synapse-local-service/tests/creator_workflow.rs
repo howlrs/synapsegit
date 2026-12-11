@@ -7,7 +7,7 @@ use synapse_local_service::{
     BeginCreatorSessionRequest, BeginReuseCreatorSessionRequest, CompleteState, CreatorDecision,
     CreatorDecisionRequest, CreatorSessionDetail, CreatorSessionState, ImageMediaType, ImageRole,
     LocalService, MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT, PendingReviewState,
-    ProjectRegistration,
+    ProjectRegistration, creator_session_for_ref,
 };
 use synapse_sqlite::{RefUpdate, ReflogMetadata};
 
@@ -1516,4 +1516,59 @@ fn derivation_rejects_changed_missing_corrupt_and_tombstoned_source() {
         assert_eq!(storage.refs().snapshot().unwrap(), before, "{mutation}");
         assert_eq!(storage.refs().reflog().unwrap(), reflog, "{mutation}");
     }
+}
+
+#[test]
+fn every_creator_ref_names_its_session_for_default_name_suggestions() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("repository");
+    let service = service(&repository);
+    let decided = service
+        .begin_creator_session(
+            "project",
+            "server-instance",
+            begin_request(&temporary, "decided-session"),
+        )
+        .unwrap();
+    service
+        .decide_creator_session(
+            "project",
+            "decided-session",
+            "server-instance",
+            decision(decided.review_id, CreatorDecision::Adopt),
+        )
+        .unwrap();
+    service
+        .begin_creator_session(
+            "project",
+            "server-instance",
+            begin_request(&temporary, "pending-session"),
+        )
+        .unwrap();
+
+    let refs = service.list_refs("project").unwrap().refs;
+    let mut owners = refs
+        .iter()
+        .filter_map(|reference| creator_session_for_ref(&reference.name))
+        .collect::<Vec<_>>();
+    // Creator sessions write no other Refs, so a new creator Ref prefix that
+    // the helper does not know would show up as a missing owner here.
+    assert_eq!(owners.len(), refs.len(), "{refs:?}");
+    owners.sort_unstable();
+    // Both sessions own a proposal Ref and a decision Ref; a pending review's
+    // Refs are published before the Human decision is recorded.
+    assert_eq!(
+        owners,
+        [
+            "decided-session",
+            "decided-session",
+            "pending-session",
+            "pending-session"
+        ]
+    );
+    assert_eq!(creator_session_for_ref("decision/creator/Not-A-Slug"), None);
+    assert_eq!(
+        creator_session_for_ref("review/creator/decided-session"),
+        None
+    );
 }

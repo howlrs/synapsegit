@@ -7,6 +7,22 @@ milestone.
 
 ## [Unreleased]
 
+### Added
+
+- The localhost Import form now fills in an unused session name, and the
+  Archive export form an unused archive name, so you no longer have to make up
+  a new name for every import or export. The names are `session-<date>-<n>`
+  and `<project key>-<date>`, with `-2`, `-3`, and so on when that archive
+  already exists. The date is this device's date, as the hint under each field
+  says, and you can change either name. If you type the name of a session
+  shown in the project's session list, the form says so and does not send it.
+  That list holds at most 200 sessions, and the server still refuses any name
+  already in use when you submit. A taken archive name now says so, instead of
+  reporting that the archive could not be verified. The fixed past-date
+  example in the archive name fields is gone, and the restore form's archive
+  name stays empty. The derive and re-review forms still start empty, and the
+  Inbox session field is unchanged.
+
 ### Changed
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.

@@ -229,6 +229,72 @@ fn archive_export_is_confirmed_bounded_no_replace_and_root_scoped() {
 }
 
 #[test]
+fn archive_name_availability_matches_the_export_no_replace_check() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("repository");
+    let archive_root = temporary.directory("archives");
+    let service = service_with_archive_root(&repository, &archive_root);
+    assert_eq!(service.archive_name_available("free-name"), Ok(true));
+
+    fs::create_dir(archive_root.join("a-directory")).unwrap();
+    fs::write(archive_root.join("a-file"), b"not an archive").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(temporary.0.join("missing"), archive_root.join("a-link")).unwrap();
+    let mut taken = vec!["a-directory", "a-file"];
+    if cfg!(unix) {
+        taken.push("a-link");
+    }
+    for name in taken {
+        assert_eq!(service.archive_name_available(name), Ok(false), "{name}");
+        let refused = service
+            .validate_archive_export_request(
+                "project",
+                &ArchiveExportRequest {
+                    archive_name: name.into(),
+                    confirm_project_key: "project".into(),
+                },
+            )
+            .unwrap_err();
+        assert_eq!(refused.code(), "archive_invalid", "{name}");
+    }
+    for name in ["Bad-Name", "../outside", ""] {
+        assert_eq!(service.archive_name_available(name), Ok(false), "{name}");
+    }
+    assert_eq!(
+        service_for(&repository)
+            .archive_name_available("free-name")
+            .unwrap_err()
+            .code(),
+        "service_unavailable"
+    );
+
+    // A root replaced by a symlink, or removed, never reports a free name.
+    #[cfg(unix)]
+    {
+        let elsewhere = temporary.directory("elsewhere");
+        fs::rename(&archive_root, temporary.0.join("archives-moved")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &archive_root).unwrap();
+        assert_eq!(
+            service
+                .archive_name_available("free-name")
+                .unwrap_err()
+                .code(),
+            "storage_error"
+        );
+        fs::remove_file(&archive_root).unwrap();
+    }
+    #[cfg(not(unix))]
+    fs::remove_dir_all(&archive_root).unwrap();
+    assert_eq!(
+        service
+            .archive_name_available("free-name")
+            .unwrap_err()
+            .code(),
+        "storage_error"
+    );
+}
+
+#[test]
 fn archive_restore_is_confirmed_bounded_root_scoped_and_exact_subset_retryable() {
     let temporary = TempDirectory::new();
     let source_path = temporary.directory("source");

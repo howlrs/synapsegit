@@ -30,5 +30,7 @@ synapse-local-service = { path = "../synapse-local-service" }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync"] }
 
 [dev-dependencies]
+synapse-core = { path = "../synapse-core" }
 synapse-creator = { path = "../synapse-creator" }
+synapse-sqlite = { path = "../synapse-sqlite" }
 tower = { workspace = true, features = ["util"] }
