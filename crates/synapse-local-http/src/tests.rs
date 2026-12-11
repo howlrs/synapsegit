@@ -3615,6 +3615,31 @@ async fn interrupted_session_page_shows_the_generation_note_its_proposal_recorde
         assert!(!page.contains(no_note), "{cookie}");
     }
 
+    // The note stays out of the JSON session API, whose shape is unchanged.
+    let api = app
+        .clone()
+        .oneshot(
+            request("/api/v1/projects/demo/creator-sessions/incomplete-session")
+                .header("x-synapse-local-token", "a".repeat(64))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api.status(), StatusCode::OK);
+    let api = to_bytes(api.into_body(), 64 * 1024).await.unwrap();
+    let api = std::str::from_utf8(&api).unwrap();
+    assert!(api.contains(r#""state":"incomplete""#), "{api}");
+    for value in [
+        "Interrupted tool",
+        "Interrupted model",
+        "Keep the evening light",
+        "Compare the outline",
+        "generation_note",
+    ] {
+        assert!(!api.contains(value), "{value}");
+    }
+
     // The re-review confirmation reads the same record and shows the same note.
     let reuse = app
         .oneshot(
@@ -3634,40 +3659,73 @@ async fn interrupted_session_page_shows_the_generation_note_its_proposal_recorde
 }
 
 #[test]
-fn incomplete_page_does_not_claim_no_note_when_the_recorded_note_cannot_be_read() {
-    let detail = synapse_local_service::CreatorSessionDetail::Incomplete(Box::new(
-        synapse_local_service::IncompleteCreatorSession {
-            state: synapse_local_service::IncompleteState::Incomplete,
-            snapshot: synapse_local_service::SnapshotContext {
-                watermark: "sha256:00".into(),
-                ref_count: 2,
-                projection_source_fingerprint: None,
-            },
-            session: "interrupted".into(),
-            recovery_supported: true,
-            reuse_source: None,
-            diagnostic: String::new(),
-        },
-    ));
-    let unreadable = synapse_local_service::CreatorReuseReferenceContext {
+fn incomplete_page_says_no_note_only_after_reading_the_recorded_proposal() {
+    use askama::Template as _;
+
+    let read = |unavailable| synapse_local_service::CreatorReuseReferenceContext {
         kind: "interrupted_pending".into(),
-        unavailable: true,
+        unavailable,
         deferred_rationale: None,
         generation_note: None,
         annotations: None,
     };
-    let m = crate::i18n::Locale::Ja.messages();
-    let view = crate::views::SessionPageView::new(
-        m,
-        "demo",
-        "interrupted",
-        detail,
-        None,
-        Some(unreadable),
-    );
-    assert!(view.show_evidence);
-    assert!(view.generation_note_unavailable);
-    assert!(view.generation_note.is_empty());
+    for locale in crate::i18n::Locale::ALL {
+        let m = locale.messages();
+        let (no_note, could_not_load) = if locale.is_ja() {
+            ("生成メモなし", "生成メモを取得できませんでした。")
+        } else {
+            (
+                "No generation note",
+                "The generation note could not be loaded.",
+            )
+        };
+        // A failed read and a missing read are both unknown, never "no note".
+        // Only a completed read that found nothing may say so.
+        for (recorded, expected, absent) in [
+            (Some(read(true)), could_not_load, no_note),
+            (None, could_not_load, no_note),
+            (Some(read(false)), no_note, could_not_load),
+        ] {
+            let detail = synapse_local_service::CreatorSessionDetail::Incomplete(Box::new(
+                synapse_local_service::IncompleteCreatorSession {
+                    state: synapse_local_service::IncompleteState::Incomplete,
+                    snapshot: synapse_local_service::SnapshotContext {
+                        watermark: "sha256:00".into(),
+                        ref_count: 2,
+                        projection_source_fingerprint: None,
+                    },
+                    session: "interrupted".into(),
+                    recovery_supported: true,
+                    reuse_source: None,
+                    diagnostic: String::new(),
+                },
+            ));
+            let case = format!("{}: {recorded:?}", locale.code());
+            let view = crate::views::SessionPageView::new(
+                m,
+                "demo",
+                "interrupted",
+                detail,
+                None,
+                recorded,
+            );
+            let html = crate::templates::SessionTemplate::from_view(
+                m,
+                "token",
+                "demo",
+                "Demo",
+                "interrupted",
+                &view,
+                &[],
+            )
+            .render()
+            .unwrap();
+            assert!(html.contains("generation-note-heading"), "{case}");
+            assert!(html.contains(expected), "{case}");
+            assert!(!html.contains(absent), "{case}");
+            assert!(!html.contains("data-generation-note"), "{case}");
+        }
+    }
 }
 
 #[tokio::test]

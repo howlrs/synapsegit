@@ -180,8 +180,8 @@ pub(crate) struct SessionPageView {
     pub(crate) creator_name: String,
     pub(crate) decision_recorded_at: TimeView,
     pub(crate) generation_note: String,
-    /// The record that would hold the note could not be read, so the page
-    /// must not claim that there is no note.
+    /// The record that would hold the note was not read successfully, so the
+    /// page must not claim that there is no note.
     pub(crate) generation_note_unavailable: bool,
     pub(crate) source: Option<synapse_local_service::CreatorSourceBinding>,
     pub(crate) reuse_source: Option<synapse_local_service::CreatorReuseSourceBinding>,
@@ -290,15 +290,15 @@ impl SessionPageView {
                 let reuse_source = incomplete.reuse_source.clone();
                 let reuse_available = incomplete.recovery_supported;
                 // The interrupted proposal still holds its generation note.
-                // Show it from the same pinned read as the reuse page, and
-                // never report "no note" when that read failed.
+                // Show it from the same pinned read as the reuse page. Only a
+                // completed read may say "no note": a failed read, or no read
+                // at all, is shown as unavailable.
                 let (generation_note, generation_note_unavailable) = match recorded {
-                    Some(recorded) if recorded.unavailable => (String::new(), true),
-                    Some(recorded) => (
+                    Some(recorded) if !recorded.unavailable => (
                         format_generation_note(m, recorded.generation_note.as_ref()),
                         false,
                     ),
-                    None => (String::new(), false),
+                    _ => (String::new(), true),
                 };
                 let images = reuse_source.as_ref().map_or_else(Vec::new, |source| {
                     Self::images(
