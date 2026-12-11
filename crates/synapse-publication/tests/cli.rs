@@ -497,3 +497,140 @@ fn github_export_ignores_credentials_and_never_invokes_git_or_network_tools() {
         assert!(!text.contains("PRIVATE_SYNAPSE_TOKEN_CANARY"));
     }
 }
+
+fn stderr_line(output: &Output) -> String {
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    stderr.trim_end().to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_parent_is_refused_with_the_link_and_the_resolved_path() {
+    let temporary = TempDirectory::new("symlinked-parent");
+    let repository = temporary.join("repository");
+    empty_repository(&repository);
+    // Like macOS `/tmp -> private/tmp`, the link has a relative target.
+    let real = temporary.join("private");
+    let link = temporary.join("tmp");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink("private", &link).unwrap();
+    let presentation = real.join("presentation.toml");
+    fs::write(&presentation, "title = \"Public synthetic history\"\n").unwrap();
+    let remedy = |resolved: &Path| {
+        format!(
+            "; if {} is where you meant, pass that resolved path instead, or keep publication inputs and outputs under your home folder",
+            resolved.display()
+        )
+    };
+
+    let refused = run(&export_arguments(&repository, &link.join("view"), &[]));
+    assert_eq!(
+        stderr_line(&refused),
+        format!(
+            "unsafe_path: publication parent contains a symlink component: {} -> private{}",
+            link.display(),
+            remedy(&real.join("view"))
+        )
+    );
+
+    // A relative output path is joined to the current directory first.
+    let refused = command()
+        .current_dir(&temporary.0)
+        .args(["export", repository.to_str().unwrap(), "tmp/view"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stderr_line(&refused),
+        format!(
+            "unsafe_path: publication parent contains a symlink component: {} -> private{}",
+            link.display(),
+            remedy(&real.join("view"))
+        )
+    );
+
+    let linked_presentation = link.join("presentation.toml");
+    let refused = run(&export_arguments(
+        &repository,
+        &real.join("view"),
+        &["--presentation", linked_presentation.to_str().unwrap()],
+    ));
+    assert_eq!(
+        stderr_line(&refused),
+        format!(
+            "unsafe_path: presentation sidecar parent contains a symlink component: {} -> private{}",
+            link.display(),
+            remedy(&presentation)
+        )
+    );
+    assert!(!real.join("view").exists());
+
+    // The resolved paths from the messages work.
+    let exported = run(&export_arguments(
+        &repository,
+        &real.join("view"),
+        &["--presentation", presentation.to_str().unwrap()],
+    ));
+    assert_success(&exported);
+    assert!(
+        String::from_utf8(exported.stdout)
+            .unwrap()
+            .starts_with(&format!("exported={}\n", real.join("view").display()))
+    );
+
+    // Preview only reads and checks the bundle folder itself, so a link in
+    // the path above it does not stop it.
+    let previewed = run(&[
+        "preview".to_owned(),
+        link.join("view").to_str().unwrap().to_owned(),
+    ]);
+    assert_success(&previewed);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_output_or_sidecar_keeps_its_own_refusal() {
+    let temporary = TempDirectory::new("symlinked-leaf");
+    let repository = temporary.join("repository");
+    empty_repository(&repository);
+    let real_output = temporary.join("real-output");
+    fs::create_dir(&real_output).unwrap();
+    fs::write(real_output.join("keep.txt"), b"keep").unwrap();
+    let linked_output = temporary.join("linked-output");
+    std::os::unix::fs::symlink("real-output", &linked_output).unwrap();
+    let presentation = temporary.join("presentation.toml");
+    fs::write(&presentation, "title = \"Public synthetic history\"\n").unwrap();
+    let linked_presentation = temporary.join("linked-presentation.toml");
+    std::os::unix::fs::symlink("presentation.toml", &linked_presentation).unwrap();
+
+    assert_eq!(
+        stderr_line(&run(&export_arguments(&repository, &linked_output, &[]))),
+        format!(
+            "destination_exists: refusing to replace existing publication destination {}",
+            linked_output.display()
+        )
+    );
+    assert_eq!(
+        stderr_line(&run(&export_arguments(
+            &repository,
+            &linked_output,
+            &["--replace"]
+        ))),
+        "unsafe_path: replacement destination must be a real directory"
+    );
+    assert_eq!(
+        stderr_line(&run(&export_arguments(
+            &repository,
+            &temporary.join("view"),
+            &["--presentation", linked_presentation.to_str().unwrap()],
+        ))),
+        format!(
+            "unsafe_path: presentation sidecar must be a regular file, not a symlink: {}",
+            linked_presentation.display()
+        )
+    );
+    assert_eq!(fs::read(real_output.join("keep.txt")).unwrap(), b"keep");
+    assert_eq!(fs::read_dir(&real_output).unwrap().count(), 1);
+    assert!(!temporary.join("view").exists());
+}

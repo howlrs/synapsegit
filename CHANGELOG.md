@@ -9,6 +9,14 @@ milestone.
 
 ### Changed
 
+- When `synapse present export` refuses an output folder or a
+  `presentation.toml` because a folder above it is a symbolic link, the
+  `unsafe_path` message now names the link, where it points, and the resolved
+  path to use instead, and suggests keeping publication files under the home
+  folder. On macOS `/tmp` and `/var` are such links, and `mktemp -d` returns a
+  folder under `/var`, so AI agents often hit this refusal with no hint of
+  what to do. The paths that are refused, and the error code, are unchanged;
+  the resolved path is read only to write the message (#183).
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
 ## [1.5.0] - 2026-11-07

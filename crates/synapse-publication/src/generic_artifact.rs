@@ -1350,7 +1350,11 @@ fn validate_generic_destination(path: &Path) -> GenericArtifactPublicationResult
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    reject_symlink_components(parent)?;
+    reject_symlink_components(
+        parent,
+        path.file_name(),
+        "generic artifact publication parent",
+    )?;
     require_real_directory(parent, "generic artifact publication parent")?;
     let parent = fs::canonicalize(parent).map_err(|error| {
         PublicationError::io(
