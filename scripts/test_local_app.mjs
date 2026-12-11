@@ -603,27 +603,32 @@ for (const initial of [
 // stopped). It gets an actionable localized message instead of browser
 // wording; cancellation and HTTP problems keep their own messages.
 const networkFailure = async () => { throw new TypeError("Failed to fetch"); };
-for (const [lang, fetchImpl, expected] of [
-  ["en", networkFailure, "Cannot reach SynapseGit Local. Check that the server is running, then reload the page."],
-  ["ja", networkFailure, "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。"],
-  ["en", async () => { throw new DOMException("The operation was aborted.", "AbortError"); }, "Request cancelled."],
-  ["en", async () => new Response(JSON.stringify({ code: "storage_error", detail: "disk unavailable" }), {
-    status: 503,
-    headers: { "Content-Type": "application/problem+json" },
-  }), "The local storage could not be accessed. Try again later. (Details: disk unavailable)"],
-]) {
-  document.documentElement.lang = lang;
-  window.fetch = fetchImpl;
-  const networkForm = new FakeForm({
-    action: `${ORIGIN}/api/v1/projects/demo/operations/fsck`,
-    fields: [["confirm_project_key", "demo"]],
-    dataset: { synapseApiForm: "json" },
-  });
-  await submitEnhancedForm({ currentTarget: networkForm, submitter: new FakeButton(networkForm), preventDefault() {} });
-  assert.equal(networkForm.status.textContent, expected);
-  assert.equal(networkForm.status.dataset.tone, "error");
-  assert.equal(networkForm.getAttribute("aria-busy"), "false");
+const fetchBeforeNetworkTests = window.fetch;
+try {
+  for (const [lang, fetchImpl, expected] of [
+    ["en", networkFailure, "Cannot reach SynapseGit Local. Check that the server is running, then reload the page."],
+    ["ja", networkFailure, "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。"],
+    ["en", async () => { throw new DOMException("The operation was aborted.", "AbortError"); }, "Request cancelled."],
+    ["en", async () => new Response(JSON.stringify({ code: "storage_error", detail: "disk unavailable" }), {
+      status: 503,
+      headers: { "Content-Type": "application/problem+json" },
+    }), "The local storage could not be accessed. Try again later. (Details: disk unavailable)"],
+  ]) {
+    document.documentElement.lang = lang;
+    window.fetch = fetchImpl;
+    const networkForm = new FakeForm({
+      action: `${ORIGIN}/api/v1/projects/demo/operations/fsck`,
+      fields: [["confirm_project_key", "demo"]],
+      dataset: { synapseApiForm: "json" },
+    });
+    await submitEnhancedForm({ currentTarget: networkForm, submitter: new FakeButton(networkForm), preventDefault() {} });
+    assert.equal(networkForm.status.textContent, expected);
+    assert.equal(networkForm.status.dataset.tone, "error");
+    assert.equal(networkForm.getAttribute("aria-busy"), "false");
+  }
+} finally {
+  window.fetch = fetchBeforeNetworkTests;
+  document.documentElement.lang = "en";
 }
-document.documentElement.lang = "en";
 
 console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore network_error");

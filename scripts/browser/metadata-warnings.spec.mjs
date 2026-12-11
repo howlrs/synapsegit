@@ -106,6 +106,104 @@ test("a pending metadata preflight disables the proposal button and says why unt
   await page.waitForURL("**/creator-sessions/delayed-metadata"); expect(posts).toBe(1);
 });
 
+// Hold each selected JPEG's first metadata read until the test settles it.
+async function holdMetadataReads(page) {
+  await page.evaluate(() => {
+    window.metadataReads = [];
+    const slice = File.prototype.slice;
+    File.prototype.slice = function (...args) {
+      const blob = slice.apply(this, args);
+      if (args.length !== 2 || args[0] !== 0 || args[1] !== Math.min(this.size, 64 * 1024)) return blob;
+      return { arrayBuffer: () => new Promise((resolve, reject) => {
+        window.metadataReads.push({ release: async () => resolve(await blob.arrayBuffer()), fail: () => reject(new Error("held read failed")) });
+      }) };
+    };
+  });
+}
+const heldReads = (page) => page.evaluate(() => window.metadataReads.length);
+const uploadForm = (page) => page.locator("form[data-synapse-creator-upload]");
+const uploadSubmit = (page) => uploadForm(page).locator("[data-synapse-submit]");
+const uploadStatus = (page) => uploadForm(page).locator("[data-synapse-status]");
+const checkingMessage = "位置情報を確認しています。検査が終わってから送信してください。";
+async function expectChecking(page) {
+  await expect(uploadSubmit(page)).toBeDisabled();
+  await expect(uploadStatus(page)).toHaveText(checkingMessage);
+}
+async function expectReady(page) {
+  await expect(uploadSubmit(page)).toBeEnabled();
+  await expect(uploadStatus(page)).toBeHidden();
+}
+
+test("clearing, replacing, or resetting a file while its check is pending never leaves the button disabled", async ({ page, app }) => {
+  await page.goto(`${app.origin}/projects/reviews/import`);
+  await holdMetadataReads(page);
+  const input = page.locator('[name="original_image"]');
+
+  await input.setInputFiles(file("cleared.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(1);
+  await expectChecking(page);
+  await page.getByRole("button", { name: "Original画像の選択を解除", exact: true }).click();
+  await expectReady(page);
+
+  await input.setInputFiles(file("replaced.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(2);
+  await expectChecking(page);
+  await uploadSubmit(page).evaluate((button) => {
+    window.submitToggles = 0;
+    new MutationObserver((records) => { window.submitToggles += records.length; }).observe(button, { attributes: true, attributeFilter: ["disabled"] });
+  });
+  await input.setInputFiles(file("replacement.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(3);
+  // The superseded check ending does not end the replacement's check.
+  await page.evaluate(async () => { await window.metadataReads[1].release(); });
+  await expect(page.locator("[data-creator-file]").first().locator("[data-creator-file-info]")).toContainText("replacement.jpg");
+  await expectChecking(page);
+  // A replacement keeps the button disabled throughout instead of flickering.
+  expect(await page.evaluate(() => window.submitToggles)).toBe(0);
+  await page.evaluate(async () => { await window.metadataReads[2].release(); });
+  await expectReady(page);
+
+  await input.setInputFiles(file("reset.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(4);
+  await expectChecking(page);
+  await uploadForm(page).evaluate((form) => form.reset());
+  await expectReady(page);
+  await expect(page.locator("[data-creator-file-summary]")).toContainText("0 / 3");
+});
+
+test("a failed metadata read ends the pending state, and a check restores only what it changed", async ({ page, app }) => {
+  await page.goto(`${app.origin}/projects/reviews/import`);
+  await holdMetadataReads(page);
+  await page.locator('[name="original_image"]').setInputFiles(file("unreadable.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(1);
+  await expectChecking(page);
+  await page.evaluate(() => window.metadataReads[0].fail());
+  await expectReady(page);
+  await expect(page.locator('[name="original_image"]')).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("[data-creator-file]").first().locator("[data-creator-metadata-warning]")).toContainText("確認しきれ");
+
+  // A disabled state and a status message that the check did not set survive it.
+  await uploadSubmit(page).evaluate((button) => { button.disabled = true; });
+  await page.locator('[name="current_image"]').setInputFiles(file("current.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(2);
+  await expect(uploadStatus(page)).toHaveText(checkingMessage);
+  await uploadStatus(page).evaluate((status) => { status.textContent = "Unrelated status"; });
+  await page.evaluate(async () => { await window.metadataReads[1].release(); });
+  await expect(page.locator('[name="current_image"]')).toHaveAttribute("aria-invalid", "false");
+  await expect(uploadStatus(page)).toHaveText("Unrelated status");
+  await expect(uploadSubmit(page)).toBeDisabled();
+});
+
+test("the derive form disables its button while the new candidate's check is pending", async ({ page, app }) => {
+  await page.goto(`${app.origin}/projects/complete/creator-sessions/sample/derive`);
+  await holdMetadataReads(page);
+  await page.locator('[name="ai_output"]').setInputFiles(file("next.jpg", jpeg(false)));
+  await expect.poll(() => heldReads(page)).toBe(1);
+  await expectChecking(page);
+  await page.evaluate(async () => { await window.metadataReads[0].release(); });
+  await expectReady(page);
+});
+
 inboxTest("an Inbox candidate shows staged location warnings beside its images before a proposal exists", async ({ page, app }) => {
   const candidate = path.join(app.inboxRoot, "located-photo");
   await mkdir(candidate);

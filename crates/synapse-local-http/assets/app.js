@@ -1026,15 +1026,28 @@ export function enhanceCreatorUploads(root = document) {
     // A file input stays invalid while its location check runs. Native
     // validation alone made an early click look ignored, so the submit
     // control is disabled and the form status says why until every check ends.
+    // Only the transition is applied, and ending it restores what was there.
     let checkingShown = false;
+    const disabledBeforeCheck = new Map();
     const syncChecking = () => {
       const checking = fields.some((field) => states.get(field.input)?.checking === true);
-      for (const button of form.querySelectorAll("[data-synapse-submit]")) {
-        if (form.getAttribute("aria-busy") === "true") CONTROL_DISABLED_STATE.set(button, checking);
-        else button.disabled = checking;
-      }
-      if (checking !== checkingShown) setStatus(form, checking ? t("upload.locationChecking") : "", null);
+      if (checking === checkingShown) return;
       checkingShown = checking;
+      // While a request is pending, setBusy owns the controls and the status;
+      // record the state it will restore instead of changing them now.
+      const busy = form.getAttribute("aria-busy") === "true";
+      for (const button of form.querySelectorAll("[data-synapse-submit]")) {
+        const current = busy ? CONTROL_DISABLED_STATE.get(button) ?? button.disabled : button.disabled;
+        const next = checking ? true : disabledBeforeCheck.get(button) ?? current;
+        if (checking) disabledBeforeCheck.set(button, current);
+        else disabledBeforeCheck.delete(button);
+        if (busy) CONTROL_DISABLED_STATE.set(button, next);
+        else button.disabled = next;
+      }
+      if (busy) return;
+      const message = t("upload.locationChecking");
+      if (checking) setStatus(form, message, null);
+      else if (statusElement(form)?.textContent === message) setStatus(form, "", null);
     };
     const update = async (field) => {
       if (!active) return;
@@ -1042,7 +1055,6 @@ export function enhanceCreatorUploads(root = document) {
       const file = field.input.files[0];
       const state = {};
       states.set(field.input, state);
-      syncChecking();
       const isCurrent = () => active && states.get(field.input) === state;
       field.info.hidden = !file;
       field.info.textContent = file ? `${file.name} · ${fileSizeLabel(file.size)}` : "";
@@ -1055,17 +1067,23 @@ export function enhanceCreatorUploads(root = document) {
       field.input.setCustomValidity(error);
       field.input.setAttribute("aria-invalid", String(Boolean(error)));
       summary();
-      if (!file) return;
+      // A replacement that starts a new check keeps the pending state without
+      // a flicker; the paths that start none end it here.
+      if (!file) {
+        syncChecking();
+        return;
+      }
       if (error) {
         field.status.textContent = error;
         field.status.dataset.tone = "error";
+        syncChecking();
         return;
       }
       field.input.setCustomValidity(t("upload.locationChecking"));
       field.input.setAttribute("aria-invalid", "true");
       state.checking = true;
       syncChecking();
-      try { const result = await selectedImageLocationMetadata(file); if (!isCurrent()) return; if (field.metadata && result !== "no_gps_found") { field.metadata.textContent = t(result === "gps_found" ? "upload.locationFound" : "upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } catch { if (isCurrent() && field.metadata) { field.metadata.textContent = t("upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } finally { state.checking = false; if (isCurrent()) { field.input.setCustomValidity(""); field.input.setAttribute("aria-invalid", "false"); } syncChecking(); }
+      try { const result = await selectedImageLocationMetadata(file); if (!isCurrent()) return; if (field.metadata && result !== "no_gps_found") { field.metadata.textContent = t(result === "gps_found" ? "upload.locationFound" : "upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } catch { if (isCurrent() && field.metadata) { field.metadata.textContent = t("upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } finally { state.checking = false; if (isCurrent()) { field.input.setCustomValidity(""); field.input.setAttribute("aria-invalid", "false"); syncChecking(); } }
       field.status.textContent = t("upload.previewLoading");
       try {
         // Read only the signature before allocating a URL. File.type and the
