@@ -332,6 +332,8 @@ message_section! {
         project_ready: "利用可能", "Available";
         project_empty_restore_target: "空の復元先", "Empty restore target";
         project_unavailable: "利用不可", "Unavailable";
+        archive_valid: "目録は正常", "valid";
+        archive_invalid: "目録に問題あり", "invalid";
         archive_staging_or_unknown: "作成途中または不明", "Being written or unknown";
     }
 }
@@ -407,7 +409,7 @@ message_section! {
         fsck_verified_objects: "確認したデータ: ", "Stored items checked: ";
         fsck_issues: " · 問題: ", " · Issues: ";
         fsck_busy: "整合性の確認を開始しています…", "Starting the integrity check…";
-        confirm_key_before: "確認のため project key ", "To confirm, type the project key ";
+        confirm_key_before: "確認のためプロジェクトキー ", "To confirm, type the project key ";
         confirm_key_after: " を入力", "";
         fsck_submit: "整合性を確認する（読み取りのみ）", "Check integrity (read-only)";
         fsck_hint: "処理はバックグラウンドで実行します。履歴や保存データを変更しません。", "It runs in the background and does not change history or stored data.";
@@ -431,7 +433,7 @@ message_section! {
         restore_warning_after: "で確認してください。", ".";
         restore_busy: "アーカイブの復元を開始しています…", "Starting the archive restore…";
         restore_name_hint: "アーカイブ一覧の名前を小文字のまま入力してください。", "Type the name from the Archives list, in lowercase.";
-        restore_confirm_before: "確認のため復元先の project key ", "To confirm, type the restore target's project key ";
+        restore_confirm_before: "確認のため復元先のプロジェクトキー ", "To confirm, type the restore target's project key ";
         restore_confirm_after: " を入力", "";
         restore_empty_check: "このプロジェクトに既存の履歴がないことを確認しました。", "I have confirmed that this project has no existing history.";
         restore_submit: "アーカイブを復元", "Restore archive";

@@ -11,6 +11,23 @@ milestone.
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
+### Fixed
+
+- The localhost app says what is happening in three places where it left a
+  creator guessing. For a moment after a file is chosen for import, its
+  location check runs, and a click on Create proposal then did nothing
+  visible. The button is now disabled and the form says the check is running
+  until every selected file is checked; nothing is sent automatically
+  afterwards. When the server could no longer be reached, for example after
+  `synapse serve` stopped, a request showed the browser's `Failed to fetch`.
+  It now says that SynapseGit Local cannot be reached and to check the server
+  and reload the page, in Japanese or English; errors the server returns keep
+  their messages. The Japanese maintenance page and archive list no longer mix
+  in English: the project key prompts, the export, restore, and integrity-check
+  confirmations and progress messages, and the archive state badges are in
+  Japanese. The archive API still reports `valid` and `invalid`, and the
+  English badges are unchanged.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added

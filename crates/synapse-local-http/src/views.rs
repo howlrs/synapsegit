@@ -148,9 +148,9 @@ pub(crate) fn session_state_tone(state: CreatorSessionState) -> &'static str {
 
 pub(crate) fn archive_state_label(m: &Messages, state: ArchiveState) -> &'static str {
     match state {
-        // The manifest-level state names are shown unchanged in both languages.
-        ArchiveState::Valid => "valid",
-        ArchiveState::Invalid => "invalid",
+        // Only the label is localized; the API keeps the stable state code.
+        ArchiveState::Valid => m.index.archive_valid,
+        ArchiveState::Invalid => m.index.archive_invalid,
         ArchiveState::StagingOrUnknown => m.index.archive_staging_or_unknown,
     }
 }

@@ -220,7 +220,10 @@ Creator name and Subject label show their UTF-8 byte counts as you type. For
 example, 100 copies of `あ` occupy 300 bytes; 101 copies exceed the Creator
 name limit. Oversized text or a file larger than 64 MiB gets immediate inline
 feedback and blocks submission until corrected. The existing server and
-multipart limits still apply independently.
+multipart limits still apply independently. In a current source build, while
+a selected file's location metadata is being checked, the create button is
+disabled and the form status says so; it is enabled again when every selected
+file has been checked, and nothing is submitted automatically.
 
 Preview eligibility uses a short PNG/JPEG/GIF/WebP signature check followed
 by browser decoding, not the filename or browser-supplied MIME type. SVG,
@@ -231,7 +234,10 @@ submits unchanged bytes through the existing authenticated multipart route.
 
 Select **Proposalを作成** to start the import. Inputs and file-clear buttons
 are disabled while the request is pending. A failed request restores those
-controls and preserves the selection; it is not retried automatically.
+controls and preserves the selection; it is not retried automatically. In a
+current source build, a request that gets no response at all, for example
+because the server stopped, says in the page language that SynapseGit Local
+cannot be reached, instead of the browser's own error text.
 Replacing or clearing a file, resetting the form, or leaving the page releases
 its preview URL. This preflight UI requires JavaScript and is included in the
 tagged v1.5.0 binary.

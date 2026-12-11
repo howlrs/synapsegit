@@ -66,7 +66,7 @@ test("tutorial PNG uploads finish metadata preflight without location warnings",
   }
 });
 
-test("a pending metadata preflight prevents a fast proposal POST", async ({ page, app }) => {
+test("a pending metadata preflight disables the proposal button and says why until every check ends", async ({ page, app }) => {
   await page.goto(`${app.origin}/projects/reviews/import`);
   await page.locator('[name="session"]').fill("delayed-metadata"); await page.locator('[name="creator_name"]').fill("Creator"); await page.locator('[name="subject_label"]').fill("Subject");
   await page.evaluate(() => {
@@ -83,12 +83,26 @@ test("a pending metadata preflight prevents a fast proposal POST", async ({ page
   let posts=0; page.on("request", request=>{if(request.method()==="POST"&&request.url().includes("creator-sessions"))posts++;});
   for (const name of ["original_image","current_image","ai_output"]) await page.locator(`[name="${name}"]`).setInputFiles(file(`${name}.jpg`,jpeg(true)));
   await expect.poll(() => page.evaluate(() => window.releaseMetadataReads.length)).toBe(3);
-  await page.getByRole("button",{name:"提案を作成"}).click();
-  expect(posts).toBe(0);
+  const submit = page.getByRole("button", { name: "提案を作成" });
+  const status = page.locator("form[data-synapse-creator-upload] [data-synapse-status]");
+  const checking = "位置情報を確認しています。検査が終わってから送信してください。";
+  await expect(submit).toBeDisabled();
+  await expect(status).toBeVisible();
+  await expect(status).toHaveText(checking);
+  await expect(status).toHaveAttribute("role", "status");
   await expect(page.locator('[name="ai_output"]')).toHaveAttribute("aria-invalid", "true");
-  await page.evaluate(async () => { await Promise.all(window.releaseMetadataReads.map(release => release())); });
+  // Implicit submission from a text field cannot bypass the pending check.
+  await page.locator('[name="subject_label"]').press("Enter");
+  await page.evaluate(async () => { await window.releaseMetadataReads[0](); });
+  await expect(page.locator('[name="original_image"]')).toHaveAttribute("aria-invalid", "false");
+  await expect(submit).toBeDisabled();
+  await expect(status).toHaveText(checking);
+  await page.evaluate(async () => { await Promise.all(window.releaseMetadataReads.slice(1).map(release => release())); });
   await expect(page.locator('[name="ai_output"]')).toHaveAttribute("aria-invalid", "false");
-  await page.getByRole("button",{name:"提案を作成"}).click();
+  await expect(submit).toBeEnabled();
+  await expect(status).toBeHidden();
+  expect(posts).toBe(0);
+  await submit.click();
   await page.waitForURL("**/creator-sessions/delayed-metadata"); expect(posts).toBe(1);
 });
 
