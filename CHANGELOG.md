@@ -11,6 +11,14 @@ milestone.
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
+### Fixed
+
+- The localhost API now requires JSON objects when recording a Human Decision,
+  reusing a session, starting a staged Inbox review, running `fsck`, exporting
+  or restoring an archive, or preparing presentation text. These requests used
+  to interpret JSON array elements as fields in order. An array now returns
+  the same `local_request_denied` error as malformed JSON.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added
