@@ -1422,14 +1422,20 @@ pub(crate) async fn session_page(
     let project_key_for_read = project_key.clone();
     let session_for_read = session.clone();
     let gate_key = project_key.clone();
-    let (project_label, detail, diagnostic, derived_sessions) =
+    let (project_label, detail, diagnostic, recorded, derived_sessions) =
         match run_blocking(state.clone(), Some(gate_key), move |service| {
             let project = service.project_status(&project_key_for_read)?.project;
-            let (detail, diagnostic) = service
+            let (detail, diagnostic, recorded) = service
                 .get_creator_session_with_diagnostic(&project.project_key, &session_for_read)?;
             let derived_sessions =
                 service.creator_session_derivations(&project.project_key, &session_for_read)?;
-            Ok((project.display_label, detail, diagnostic, derived_sessions))
+            Ok((
+                project.display_label,
+                detail,
+                diagnostic,
+                recorded,
+                derived_sessions,
+            ))
         })
         .await
         {
@@ -1446,7 +1452,7 @@ pub(crate) async fn session_page(
             }
         };
 
-    let view = SessionPageView::new(m, &project_key, &session, detail, diagnostic);
+    let view = SessionPageView::new(m, &project_key, &session, detail, diagnostic, recorded);
     render_template(
         &state,
         m,
@@ -1473,6 +1479,7 @@ pub(crate) async fn session_page(
             creator_name: &view.creator_name,
             decision_recorded_at: &view.decision_recorded_at,
             generation_note: &view.generation_note,
+            generation_note_unavailable: view.generation_note_unavailable,
             source: view.source.as_ref(),
             reuse_source: view.reuse_source.as_ref(),
             reuse_available: view.reuse_available,

@@ -272,7 +272,7 @@ dialog is included in the v1.5.0 tagged binary.
 
 ### Review an interrupted or deferred proposal again
 
-After a restart, an incomplete session whose recorded proposal can be verified shows its three images read-only and offers **この提案を新しいセッションでレビューする**. A complete `Defer` instead offers **保留した提案を改めて判断する**. Both routes open a confirmation page with the fixed source heads and make a fresh session from the recorded images; neither resumes or changes the source decision. A changed source is rejected at creation time. The private relationship survives archive export and restore, but public profile v1 export and the sidecar form refuse these sessions.
+After a restart, an incomplete session whose recorded proposal can be verified shows its three images and the generation note recorded with the proposal read-only, and offers **この提案を新しいセッションでレビューする**. A complete `Defer` instead offers **保留した提案を改めて判断する**. Both routes open a confirmation page with the fixed source heads and make a fresh session from the recorded images; neither resumes or changes the source decision. A changed source is rejected at creation time. The private relationship survives archive export and restore, but public profile v1 export and the sidecar form refuse these sessions.
 
 ### Enable a project import inbox
 

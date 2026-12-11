@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 use synapse_creator::{
-    CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session,
+    CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session_with_note,
     run_creator_session,
 };
 use synapse_local_service::{
@@ -468,6 +468,14 @@ async fn project_page_keeps_valid_sessions_visible_when_a_decision_object_is_mis
 }
 
 fn test_app_with_incomplete() -> (TestDirectory, Router, IncompleteFixture) {
+    test_app_with_incomplete_note(None)
+}
+
+/// A proposal published by a process that stopped before review: the
+/// restarted service sees it as an incomplete session.
+fn test_app_with_incomplete_note(
+    note: Option<&synapse_creator::CreatorGenerationNote>,
+) -> (TestDirectory, Router, IncompleteFixture) {
     let directory = TestDirectory::new();
     let repository = directory.0.join("repository");
     fs::create_dir(&repository).unwrap();
@@ -477,15 +485,18 @@ fn test_app_with_incomplete() -> (TestDirectory, Router, IncompleteFixture) {
     fs::write(&original, b"\x89PNG\r\n\x1a\nincomplete-original").unwrap();
     fs::write(&current, b"\x89PNG\r\n\x1a\nincomplete-current").unwrap();
     fs::write(&ai_output, b"\x89PNG\r\n\x1a\nincomplete-ai-output").unwrap();
-    let pending = begin_creator_session(&CreatorBeginOptions {
-        repository: repository.clone(),
-        session: "incomplete-session".into(),
-        original_image: original,
-        current_image: current,
-        ai_output,
-        subject_label: "Incomplete HTTP fixture".into(),
-        creator_name: "Test creator".into(),
-    })
+    let pending = begin_creator_session_with_note(
+        &CreatorBeginOptions {
+            repository: repository.clone(),
+            session: "incomplete-session".into(),
+            original_image: original,
+            current_image: current,
+            ai_output,
+            subject_label: "Incomplete HTTP fixture".into(),
+            creator_name: "Test creator".into(),
+        },
+        note,
+    )
     .unwrap();
     let receipt = pending.receipt().clone();
     let fixture = IncompleteFixture {
@@ -1119,6 +1130,9 @@ async fn incomplete_session_diagnostics_are_read_only_structured_and_rendered() 
     let page = std::str::from_utf8(&page).unwrap();
     assert!(page.contains("セッションは未完了です"), "{page}");
     assert!(page.contains("新しいセッションでレビューできます"));
+    // This proposal was recorded without a generation note.
+    assert!(page.contains("生成メモなし"));
+    assert!(!page.contains("data-generation-note"));
     assert!(!page.contains("引き継いだレビューは現在利用できません"));
     assert!(page.contains("data-synapse-comparison"));
     assert!(page.contains("data-synapse-compare-open"));
@@ -3550,6 +3564,110 @@ async fn generation_tool_and_model_stay_outside_the_collapsed_prompt_and_intent(
             }
         }
     }
+}
+
+#[tokio::test]
+async fn interrupted_session_page_shows_the_generation_note_its_proposal_recorded() {
+    let note = synapse_creator::CreatorGenerationNote {
+        tool: "Interrupted tool".into(),
+        model: "Interrupted model".into(),
+        prompt: "Keep the evening light".into(),
+        intent: "Compare the outline".into(),
+    };
+    let (_directory, app, _) = test_app_with_incomplete_note(Some(&note));
+    for (cookie, incomplete, no_note) in [
+        (
+            "synapse_local_lang=ja",
+            "セッションは未完了です",
+            "生成メモなし",
+        ),
+        (
+            "synapse_local_lang=en",
+            "This session is incomplete",
+            "No generation note",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                request("/projects/demo/creator-sessions/incomplete-session")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        let page = std::str::from_utf8(&body).unwrap();
+        assert!(page.contains(incomplete), "{cookie}");
+        assert!(page.contains("data-generation-note"), "{cookie}");
+        for value in [
+            "Interrupted tool",
+            "Interrupted model",
+            "Keep the evening light",
+            "Compare the outline",
+        ] {
+            assert!(page.contains(value), "{cookie}: {value}");
+        }
+        assert!(!page.contains(no_note), "{cookie}");
+    }
+
+    // The re-review confirmation reads the same record and shows the same note.
+    let reuse = app
+        .oneshot(
+            request("/projects/demo/creator-sessions/incomplete-session/reuse")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reuse.status(), StatusCode::OK);
+    let reuse = to_bytes(reuse.into_body(), 4 * 1024 * 1024).await.unwrap();
+    assert!(
+        std::str::from_utf8(&reuse)
+            .unwrap()
+            .contains("Keep the evening light")
+    );
+}
+
+#[test]
+fn incomplete_page_does_not_claim_no_note_when_the_recorded_note_cannot_be_read() {
+    let detail = synapse_local_service::CreatorSessionDetail::Incomplete(Box::new(
+        synapse_local_service::IncompleteCreatorSession {
+            state: synapse_local_service::IncompleteState::Incomplete,
+            snapshot: synapse_local_service::SnapshotContext {
+                watermark: "sha256:00".into(),
+                ref_count: 2,
+                projection_source_fingerprint: None,
+            },
+            session: "interrupted".into(),
+            recovery_supported: true,
+            reuse_source: None,
+            diagnostic: String::new(),
+        },
+    ));
+    let unreadable = synapse_local_service::CreatorReuseReferenceContext {
+        kind: "interrupted_pending".into(),
+        unavailable: true,
+        deferred_rationale: None,
+        generation_note: None,
+        annotations: None,
+    };
+    let m = crate::i18n::Locale::Ja.messages();
+    let view = crate::views::SessionPageView::new(
+        m,
+        "demo",
+        "interrupted",
+        detail,
+        None,
+        Some(unreadable),
+    );
+    assert!(view.show_evidence);
+    assert!(view.generation_note_unavailable);
+    assert!(view.generation_note.is_empty());
 }
 
 #[tokio::test]

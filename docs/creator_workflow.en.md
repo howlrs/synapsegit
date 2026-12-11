@@ -195,11 +195,13 @@ and reuse does not establish a new observation or prove a shared physical
 subject.
 
 An interrupted proposal that can be verified, or a completed Defer, can also
-start a separate fresh review using its recorded three images. The old
-decision stays fixed. Source lineage is private and survives ordinary archive
-export and restore. The frozen public v1 format refuses a reused or re-review
-session, including a whole-project export containing one; select a complete,
-non-derived session with `--session` for a compatible existing v1 export.
+start a separate fresh review using its recorded three images. The page of
+such an interrupted session also shows the generation note recorded with its
+proposal. The old decision stays fixed. Source lineage is private and
+survives ordinary archive export and restore. The frozen public v1 format
+refuses a reused or re-review session, including a whole-project export
+containing one; select a complete, non-derived session with `--session` for a
+compatible existing v1 export.
 
 For a Defer re-review, the confirmation and new-review page show the original
 generation note, Defer rationale, and decision pins as reference only. They

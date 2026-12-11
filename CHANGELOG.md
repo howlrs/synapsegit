@@ -11,6 +11,16 @@ milestone.
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
+### Fixed
+
+- The localhost page of a session left incomplete by a restart shows the
+  generation note recorded with its proposal. It said "No generation note"
+  even when one was recorded, while the page for reviewing the same proposal
+  in a new session showed the note. Both pages now read it from the same
+  verified proposal. If the note cannot be read, the page says so instead of
+  claiming there is none. The JSON session API is unchanged; the note of an
+  interrupted proposal remains available from its re-review confirmation.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added
