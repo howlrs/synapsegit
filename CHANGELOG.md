@@ -11,6 +11,18 @@ milestone.
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
+### Fixed
+
+- Opening a project's pages while an import into it is finishing no longer
+  loses the new review. A project page, session list, or session page loaded
+  at that moment could make later pages stop showing the review as waiting for
+  a decision, and recording the decision failed with
+  `creator_review_state_lost` ("This process's review state was lost") even
+  though nothing had changed. Such a page may still leave the new review out
+  until it is reloaded. A review whose Refs another program moved is still
+  refused when the decision is recorded, and stays refused after that, even
+  if the Refs are moved back.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added

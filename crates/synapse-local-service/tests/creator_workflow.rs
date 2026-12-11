@@ -397,6 +397,110 @@ fn changed_live_heads_make_pending_authority_unavailable_without_retry() {
 }
 
 #[test]
+fn externally_moved_review_refs_are_never_overlaid_and_the_decision_stays_refused() {
+    for moved in ["decision", "proposal"] {
+        let temporary = TempDirectory::new();
+        let repository_path = temporary.directory("repository");
+        let service = service(&repository_path);
+        let pending = service
+            .begin_creator_session(
+                "project",
+                "server-instance-a",
+                begin_request(&temporary, "moved"),
+            )
+            .unwrap();
+        let base_head = service.list_creator_sessions("project").unwrap().sessions[0]
+            .decision_head
+            .clone()
+            .unwrap();
+        let (ref_name, review_head, other_head) = if moved == "decision" {
+            ("decision/creator/moved", &base_head, &pending.proposal_head)
+        } else {
+            (
+                "proposal/creator-agent/moved",
+                &pending.proposal_head,
+                &base_head,
+            )
+        };
+        let move_ref = |expected: &str, new_head: &str, at: i64| {
+            Repository::open(&repository_path)
+                .unwrap()
+                .update_ref(RefUpdate {
+                    ref_name,
+                    expected_head: Some(expected),
+                    new_head,
+                    metadata: ReflogMetadata::at(at),
+                })
+                .unwrap();
+        };
+        // Another writer moves one of the review's Refs.
+        move_ref(review_head, other_head, 500);
+
+        // Pages follow the moved Ref and show nothing from the review.
+        let row = service
+            .list_creator_sessions("project")
+            .unwrap()
+            .sessions
+            .pop()
+            .unwrap();
+        assert_ne!(row.state, CreatorSessionState::PendingReview, "{moved}");
+        let shown = if moved == "decision" {
+            row.decision_head
+        } else {
+            row.proposal_head
+        };
+        assert_eq!(shown.as_ref(), Some(other_head), "{moved}");
+        let status = service.project_status("project").unwrap();
+        assert_eq!(status.creator_session_counts.pending_review, 0, "{moved}");
+        assert!(
+            !matches!(
+                service.get_creator_session("project", "moved"),
+                Ok(CreatorSessionDetail::PendingReview(_))
+            ),
+            "{moved}"
+        );
+
+        let refused = service
+            .decide_creator_session(
+                "project",
+                "moved",
+                "server-instance-a",
+                decision(&pending.review_id, CreatorDecision::Adopt),
+            )
+            .unwrap_err();
+        assert_eq!(refused.code(), "creator_review_state_lost", "{moved}");
+
+        // Once a decision is refused, the refusal is final: moving the Ref back does not revive the
+        // review, and the refused decision wrote nothing.
+        move_ref(other_head, review_head, 501);
+        let retried = service
+            .decide_creator_session(
+                "project",
+                "moved",
+                "server-instance-a",
+                decision(&pending.review_id, CreatorDecision::Adopt),
+            )
+            .unwrap_err();
+        assert_eq!(retried.code(), "creator_review_state_lost", "{moved}");
+        assert_ne!(
+            service.list_creator_sessions("project").unwrap().sessions[0].state,
+            CreatorSessionState::PendingReview,
+            "{moved}"
+        );
+        assert_eq!(
+            Repository::open(&repository_path)
+                .unwrap()
+                .refs()
+                .reflog()
+                .unwrap()
+                .len(),
+            4,
+            "{moved}"
+        );
+    }
+}
+
+#[test]
 fn dashboard_isolates_invalid_heads_from_other_sessions() {
     for mutation in ["non-decision", "missing", "corrupt"] {
         let temporary = TempDirectory::new();
