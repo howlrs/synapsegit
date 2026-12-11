@@ -94,6 +94,7 @@ const MESSAGE_ENTRIES = [
   ["image.attachmentOnly", "この画面では表示できない形式です。確認済みの元ファイルをダウンロードして確認してください。", "This format cannot be shown here. Download the verified original file to check it."],
   ["image.sourceUnavailable", "画像の取得元がありません。", "Image source unavailable."],
   ["image.loading", "画像を読み込んでいます…", "Loading image…"],
+  ["image.failedNamed", "{label}: {message}", "{label}: {message}"],
   ["image.unsafeResponse", "応答は、この画面で安全に表示できる画像でも、安全なダウンロードでもありません。", "The response is neither an image that is safe to show here nor a safe download."],
   ["image.tooLarge", "画像が表示上限の64 MiBを超えています。", "The image exceeds the 64 MiB display limit."],
   ["compare.overlayUnavailable", "重ねて表示するには、A と B のデコード後の幅と高さが一致している必要があります。並べて表示で確認できます。", "Overlay needs A and B to have the same decoded width and height. You can still compare them side by side."],
@@ -534,6 +535,22 @@ async function responseProblem(response) {
   return new SynapseApiError(null, response);
 }
 
+// Pages with many lazily loaded images keep each card's status text silent
+// and name a failed image in one polite live region, so a failure is
+// announced without announcing every successful load.
+function announceImageFailure(image, message) {
+  const regionId = image.dataset.failureAnnouncer;
+  const region = regionId ? document.getElementById(regionId) : null;
+  if (!(region instanceof HTMLElement)) return;
+  const line = document.createElement("p");
+  line.textContent = t("image.failedNamed", { label: image.alt, message });
+  region.append(line);
+}
+
+function clearImageFailureAnnouncements() {
+  for (const region of document.querySelectorAll("[data-synapse-image-failures]")) region.replaceChildren();
+}
+
 async function loadApiImage(image) {
   const source = image.dataset.url;
   if (!source) {
@@ -587,7 +604,9 @@ async function loadApiImage(image) {
     ) {
       revokeImageUrl(image);
       image.removeAttribute("src");
-      setImageStatus(image, publicErrorMessage(error), "error");
+      const message = publicErrorMessage(error);
+      setImageStatus(image, message, "error");
+      announceImageFailure(image, message);
     }
   } finally {
     if (IMAGE_REQUESTS.get(image) === controller) {
@@ -631,6 +650,7 @@ export function enhanceApiImages(root = document) {
 
 function releaseImageResources() {
   lazyImageObserver?.disconnect();
+  clearImageFailureAnnouncements();
   imageComparison?.release();
   for (const controller of IMAGE_REQUESTS.values()) controller.abort();
   IMAGE_REQUESTS.clear();

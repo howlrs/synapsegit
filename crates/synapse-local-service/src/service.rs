@@ -1623,22 +1623,19 @@ impl LocalService {
             .ok_or_else(ServiceError::session_not_found)?;
         let comparison_limited = sessions.len() > MAX_CREATOR_SESSION_SUMMARIES;
         let rows = display_session_summaries(sessions);
-        let compared = rows.len();
         let references = shallow_reference_images(&repository, &opened);
         let references_available = references.is_some();
-        let (candidates, matched) = match references {
+        let (candidates, other_matches) = match references {
             Some(references) => group_candidates(opened, rows, |row| {
                 shallow_reference_images(&repository, row).as_ref() == Some(&references)
             }),
-            None => (vec![opened], 1),
+            None => (vec![opened], Vec::new()),
         };
         let group = CreatorCandidateGroup {
-            snapshot: snapshot_context(&snapshot, None),
-            session: session.to_owned(),
             references_available,
+            matched: candidates.len() + other_matches.len(),
             candidates,
-            matched,
-            compared,
+            other_matches,
             comparison_limited,
         };
         Ok((repository, group))
@@ -2702,25 +2699,26 @@ fn reference_images_from_head(
 }
 
 /// Put the opened session first, then every other row that `same_references`
-/// accepts, in row order, up to [`MAX_CREATOR_CANDIDATES`]. The count includes
-/// matching rows beyond the cap and the opened session itself.
+/// accepts, in row order, up to [`MAX_CREATOR_CANDIDATES`]. The names of the
+/// matching rows beyond the cap are returned separately.
 fn group_candidates(
     opened: CreatorSessionSummary,
     rows: Vec<CreatorSessionSummary>,
     mut same_references: impl FnMut(&CreatorSessionSummary) -> bool,
-) -> (Vec<CreatorSessionSummary>, usize) {
-    let mut matched = 1;
+) -> (Vec<CreatorSessionSummary>, Vec<String>) {
     let mut candidates = vec![opened];
+    let mut others = Vec::new();
     for row in rows {
         if row.session == candidates[0].session || !same_references(&row) {
             continue;
         }
-        matched += 1;
         if candidates.len() < MAX_CREATOR_CANDIDATES {
             candidates.push(row);
+        } else {
+            others.push(row.session);
         }
     }
-    (candidates, matched)
+    (candidates, others)
 }
 
 fn diagnostic_from_fixed_summary(
@@ -3657,44 +3655,41 @@ mod tests {
     }
 
     #[test]
-    fn candidates_put_the_opened_session_first_and_count_matches_beyond_the_cap() {
+    fn candidates_put_the_opened_session_first_and_name_matches_beyond_the_cap() {
         let rows = (0..10)
             .map(|index| summary(format!("row-{index}"), None, None))
             .collect::<Vec<_>>();
         let same = |row: &CreatorSessionSummary| row.session != "row-1";
+        let names = |rows: &[CreatorSessionSummary]| {
+            rows.iter()
+                .map(|row| row.session.clone())
+                .collect::<Vec<_>>()
+        };
         // The opened session is older than every compared row.
         let opened = summary("opened".into(), None, None);
-        let (candidates, matched) = group_candidates(opened, rows.clone(), same);
-        assert_eq!(matched, 10);
+        let (candidates, others) = group_candidates(opened, rows.clone(), same);
         assert_eq!(candidates.len(), MAX_CREATOR_CANDIDATES);
         assert_eq!(
-            candidates
-                .iter()
-                .map(|row| row.session.as_str())
-                .collect::<Vec<_>>(),
+            names(&candidates),
             ["opened", "row-0", "row-2", "row-3", "row-4", "row-5"]
         );
+        assert_eq!(others, ["row-6", "row-7", "row-8", "row-9"]);
 
         // An opened row inside the compared rows is neither repeated nor
-        // counted twice, and the comparison is never asked about itself.
+        // listed again, and the comparison is never asked about itself.
         let opened = rows[3].clone();
-        let (candidates, matched) = group_candidates(opened, rows.clone(), |row| {
+        let (candidates, others) = group_candidates(opened, rows.clone(), |row| {
             assert_ne!(row.session, "row-3");
             same(row)
         });
-        assert_eq!(matched, 9);
         assert_eq!(candidates[0].session, "row-3");
-        assert_eq!(
-            candidates
-                .iter()
-                .filter(|row| row.session == "row-3")
-                .count(),
-            1
-        );
+        assert_eq!(candidates.len() + others.len(), 9);
+        assert!(!names(&candidates[1..]).contains(&"row-3".to_owned()));
+        assert!(!others.contains(&"row-3".to_owned()));
 
-        let (candidates, matched) = group_candidates(rows[0].clone(), rows.clone(), |_| false);
-        assert_eq!(matched, 1);
+        let (candidates, others) = group_candidates(rows[0].clone(), rows.clone(), |_| false);
         assert_eq!(candidates.len(), 1);
+        assert!(others.is_empty());
     }
 
     #[test]

@@ -15,7 +15,7 @@
 {% if !candidates_link.is_empty() %}
 <div data-candidates-link>
   <p><a class="button button--secondary" href="/projects/{{ project_key }}/creator-sessions/{{ session }}/candidates" aria-describedby="candidates-hint">{{ candidates_link }}</a></p>
-  <p id="candidates-hint" class="field__hint">{{ m.session.candidates_hint }}</p>
+  <p id="candidates-hint" class="field__hint">{{ candidates_hint }}</p>
 </div>
 {% endif %}
 

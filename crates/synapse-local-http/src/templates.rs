@@ -4,7 +4,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::i18n::Messages;
 use crate::views::{
-    ArchiveView, CandidateView, ImageView, ProjectCardView, RefView, ReflogView,
+    ArchiveView, CandidatesPageView, ImageView, ProjectCardView, RefView, ReflogView,
     SessionSummaryView, TimelineView,
 };
 
@@ -114,6 +114,7 @@ pub(crate) struct SessionTemplate<'a> {
     /// The comparison link text; empty unless another session records the
     /// same Original and Current in the unverified overview.
     pub(crate) candidates_link: &'a str,
+    pub(crate) candidates_hint: &'a str,
 }
 
 #[derive(Template)]
@@ -160,15 +161,7 @@ pub(crate) struct CandidatesTemplate<'a> {
     pub(crate) project_key: &'a str,
     pub(crate) project_label: &'a str,
     pub(crate) session: &'a str,
-    pub(crate) references_available: bool,
-    /// Original and Current, loaded once from the opened session.
-    pub(crate) references: &'a [ImageView],
-    pub(crate) candidates: &'a [CandidateView],
-    pub(crate) limits: &'a str,
-    /// Empty unless more candidates matched than are shown.
-    pub(crate) shown_note: &'a str,
-    /// Empty unless the project has more sessions than were compared.
-    pub(crate) comparison_note: &'a str,
+    pub(crate) view: &'a CandidatesPageView,
 }
 
 #[derive(Template)]

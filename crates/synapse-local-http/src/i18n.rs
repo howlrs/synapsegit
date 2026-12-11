@@ -572,7 +572,6 @@ message_section! {
         defer_help: "AI outputの採用を保留する判断を記録します。", "Record a decision to defer adopting the AI output.";
         decision_js_hint: "判断を安全に記録するため、このページのJavaScriptが必要です。", "Recording a decision safely needs this page's JavaScript.";
         decision_noscript: "JavaScriptが無効なため、この画面からは判断を記録できません。3つの画像と確認結果は表示できます。", "JavaScript is disabled, so a decision cannot be recorded from this page. The three images and the check results remain readable.";
-        candidates_hint: "件数は、セッション一覧に入る最大200件と比べた未検証の概要から数えています。比較画面に表示するのは最大6件です。比較画面から各セッションを開くと、保存された履歴から詳細を確認します。", "The count comes from the unverified overview of at most the 200 sessions in the session list, and the comparison shows at most six. Opening a session from the comparison checks its details against the stored history.";
         derived_heading: "このセッションから派生したセッション", "Sessions derived from this session";
         derived_hint: "未確認の一覧です。派生先を開くと、保存された履歴から詳細を確認します。", "An unverified list. Opening a derived session checks its details against the stored history.";
         pending_description: "このアプリの起動中、人のレビューを待っています。", "Waiting for human review while this app is running.";
@@ -640,17 +639,16 @@ message_section! {
     /// Side-by-side display of sessions that record the same references.
     Candidates {
         page_title: "候補を並べて比較", "Compare candidates";
-        heading: "同じOriginal／Currentの候補を並べて比較", "Compare candidates with the same Original and Current";
-        intro: "同じOriginalとCurrentを記録したセッションのAI outputを並べて表示します。表示だけの画面で、記録は変更しません。", "Shows side by side the AI outputs of sessions that record the same Original and Current. This page only displays them and changes no records.";
-        unverified: "この一覧は未検証の概要です。各セッションが記録しているOriginalとCurrentの識別子を読み、同じものをまとめています。セッションを開くと、保存された履歴から詳細を確認します。", "This grouping is an unverified overview. It reads the Original and Current identifiers that each session records and puts matching sessions together. Opening a session checks its details against the stored history.";
-        decide_each: "採用・不採用・保留は、各セッションの画面で1件ずつ記録します。この画面は候補を自動で選ばず、判断も記録しません。位置合わせや差分解析も行いません。", "Record Adopt, Reject, or Defer on each session's own page, one at a time. This page does not pick a candidate or record a decision, and it performs no registration or difference analysis.";
-        references_heading: "共通の参照画像", "Shared reference images";
-        references_help: "開いたセッションの確認済みの記録から読み込みます。", "Loaded from the verified record of the session you opened.";
+        intro: "同じOriginalとCurrentを記録したセッションのAI outputを、その共通の参照画像と並べて表示します。表示だけの画面で、記録は変更しません。", "Shows the AI outputs of sessions that record the same Original and Current, next to those shared reference images. This page only displays them and changes no records.";
+        unverified: "どのセッションを並べるかは、セッション一覧と同じ概要から、記録されたOriginalとCurrentの識別子が同じものを選んでいます。この選び方は検証していません。画像は、それぞれのセッションの記録を確認してから読み込みます。", "Which sessions appear together is chosen from the same overview as the session list, by matching the Original and Current identifiers they record. That choice is not verified. Each image is loaded after its own session's record is checked.";
+        decide_each: "採用・不採用・保留は、各セッションの画面で1件ずつ記録します。この画面は候補を自動で選ばず、記録を変更せず、位置合わせや差分解析も行いません。", "Record Adopt, Reject, or Defer on each session's own page, one at a time. This page does not pick a candidate, changes no records, and performs no registration or difference analysis.";
         references_unavailable: "このセッションのOriginalとCurrentを概要から読み取れないため、候補をまとめられませんでした。セッションを開いて詳細を確認してください。", "The Original and Current of this session could not be read from the overview, so no candidates were grouped. Open the session to check its details.";
-        candidates_heading: "候補", "Candidates";
-        candidates_help: "各AI outputは、そのセッションの確認済みの記録から、表示位置に近づいたときに読み込みます。開いたセッションを先頭に、レビュー待ち、履歴の更新が新しい順に並べます。", "Each AI output is loaded from its own session's verified record as it comes into view. The opened session comes first, then sessions awaiting review, then the most recently updated.";
+        candidates_heading: "参照画像と候補", "References and candidates";
+        candidates_help: "画像は表示位置に近づいたときに読み込みます。開いたセッションの候補を先頭に、レビュー待ち、履歴の更新が新しい順に並べます。", "Images load as they come into view. The opened session's candidate comes first, then sessions awaiting review, then the most recently updated.";
+        reference_eyebrow: "共通の参照画像", "Shared reference";
         opened_session: "開いたセッション", "Opened session";
         none_found: "同じOriginalとCurrentを記録した他のセッションは見つかりませんでした。", "No other session with the same Original and Current was found.";
+        others_label: "ほかに一致したセッション:", "Other matching sessions:";
         noscript: "画像の表示にはJavaScriptが必要です。セッション名から各セッションを開けます。", "Showing the images requires JavaScript. You can still open each session from its name.";
     }
 }
@@ -889,10 +887,22 @@ impl Messages {
                 "同じOriginal／Currentの候補を並べて比較（{matched}件中{shown_max}件を表示）"
             ),
             (Locale::En, false) => {
-                format!("Compare the {matched} candidates with the same Original and Current")
+                format!("Compare {matched} candidates with the same Original and Current")
             }
             (Locale::En, true) => format!(
                 "Compare candidates with the same Original and Current ({shown_max} of {matched} shown)"
+            ),
+        }
+    }
+
+    /// How the session-page count was obtained and what the comparison shows.
+    pub(crate) fn candidates_hint(&self, compared_max: usize, shown_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "件数は未検証の概要から数えています。このセッションと比べるのはセッション一覧の最大{compared_max}件で、比較画面の表示は最大{shown_max}件です。比較画面から各セッションを開くと、保存された履歴から詳細を確認します。"
+            ),
+            Locale::En => format!(
+                "The count comes from the unverified overview: this session is compared with at most {compared_max} sessions in the session list, and the comparison shows at most {shown_max}. Opening a session from the comparison checks its details against the stored history."
             ),
         }
     }
@@ -901,10 +911,10 @@ impl Messages {
     pub(crate) fn candidates_limits(&self, compared_max: usize, shown_max: usize) -> String {
         match self.locale {
             Locale::Ja => format!(
-                "比べるのはセッション一覧に入る最大{compared_max}件のセッションだけで、表示は最大{shown_max}件です。"
+                "開いたセッションと比べるのは、セッション一覧に入る最大{compared_max}件のセッションです。表示は最大{shown_max}件です。"
             ),
             Locale::En => format!(
-                "Only the sessions in the session list (up to {compared_max}) are compared, and at most {shown_max} are shown."
+                "The opened session is compared with at most {compared_max} sessions in the session list, and at most {shown_max} are shown."
             ),
         }
     }
@@ -912,10 +922,10 @@ impl Messages {
     pub(crate) fn candidates_shown(&self, shown: usize, matched: usize) -> String {
         match self.locale {
             Locale::Ja => format!(
-                "{matched}件のうち{shown}件を表示しています。残りはセッション一覧から開けます。"
+                "{matched}件のうち{shown}件を表示しています。ほかのセッションは画像の下に名前で示します。"
             ),
             Locale::En => format!(
-                "Showing {shown} of {matched} candidates. Open the others from the session list."
+                "Showing {shown} of {matched} candidates. The others are named below the images."
             ),
         }
     }
@@ -928,6 +938,14 @@ impl Messages {
             Locale::En => format!(
                 "This project has more than {compared_max} sessions, so older sessions outside the list were not compared."
             ),
+        }
+    }
+
+    /// The comparison's badge: how many candidates are shown.
+    pub(crate) fn candidates_badge(&self, count: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!("候補{count}件"),
+            Locale::En => self.count(count, "candidate", "candidates"),
         }
     }
 

@@ -970,12 +970,12 @@ fn candidates_group_only_sessions_with_the_same_original_and_current() {
     let group = service
         .creator_session_candidates("project", "derived")
         .unwrap();
-    assert_eq!(group.session, "derived");
     assert!(group.references_available);
     // The opened session first, then pending reviews, then the most recently
     // updated: `source` was decided before `upload` began.
     assert_eq!(candidate_names(&group), ["derived", "upload", "source"]);
     assert_eq!(group.matched, 3);
+    assert!(group.other_matches.is_empty());
     // The session page's count-only path agrees without reading overviews.
     assert_eq!(
         service
@@ -983,7 +983,6 @@ fn candidates_group_only_sessions_with_the_same_original_and_current() {
             .unwrap(),
         3
     );
-    assert_eq!(group.compared, 5);
     assert!(!group.comparison_limited);
     // Candidates carry the dashboard's unverified overview fields.
     let source = group
@@ -1088,7 +1087,8 @@ fn candidates_are_capped_and_count_every_compared_match() {
         synapse_local_service::MAX_CREATOR_CANDIDATES
     );
     assert_eq!(group.matched, total);
-    assert_eq!(group.compared, total);
+    // The one match beyond the cap is named without further reads.
+    assert_eq!(group.other_matches, ["candidate-1"]);
     assert_eq!(
         service
             .creator_session_candidate_count("project", "candidate-0")

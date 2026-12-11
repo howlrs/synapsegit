@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { isolatedTest as test, expect, original, current, output, waitForCreatorUploadReady } from "./fixtures.mjs";
 
@@ -34,12 +34,20 @@ test("candidates sharing Original and Current are compared side by side and each
   await expect(page.getByRole("heading", { name: "other-current", level: 1 })).toBeVisible();
   await expect(page.locator("[data-candidates-link]")).toHaveCount(0);
 
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${app.origin}/projects/reviews/creator-sessions/candidate-a`);
   await compareLink(page, 3).focus();
   await page.keyboard.press("Enter");
   await page.waitForURL("**/creator-sessions/candidate-a/candidates");
-  await expect(page.getByRole("heading", { name: "同じOriginal／Currentの候補を並べて比較", level: 1 })).toBeVisible();
-  await expect(page.locator("[data-candidates-unverified]")).toContainText("未検証の概要");
+  await expect(page.getByRole("heading", { name: "候補を並べて比較", level: 1 })).toBeVisible();
+  await expect(page.locator("[data-candidates-unverified]")).toContainText("この選び方は検証していません。");
+  // On a 1440×900 first screen the first candidate's image sits beside the
+  // references at the same width, before any scrolling.
+  const firstPreview = await cards(page).first().locator(".media-card__preview").boundingBox();
+  const referencePreview = await page.locator('[data-reference="Current"] .media-card__preview').boundingBox();
+  expect(firstPreview.y + firstPreview.height).toBeLessThanOrEqual(900);
+  expect(Math.abs(firstPreview.width - referencePreview.width)).toBeLessThan(1);
+  await expect(cards(page).first().locator("img")).toHaveAttribute("src", /^blob:/u);
   await expect(page.locator("[data-candidate-limits]")).toContainText("最大200件");
   await expect(cards(page)).toHaveCount(3);
   expect(await cards(page).evaluateAll((nodes) => nodes.map((node) => node.dataset.candidate))).toEqual(
@@ -65,8 +73,15 @@ test("candidates sharing Original and Current are compared side by side and each
     await expect.poll(() => image.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true);
   }
   await expect(page.getByRole("img", { name: "candidate-bのAI output", exact: true })).toBeVisible();
+  // Only the failure is announced, naming the image; successful loads are not.
+  await expect(page.locator("[data-synapse-image-failures]")).toHaveText(
+    "candidate-cのAI output: 画像を表示できません。画像データが破損しているか、ブラウザーが対応していません。",
+  );
+  await expect(page.locator('[role="status"]')).toHaveCount(1);
   await expect(page.getByRole("img", { name: "candidate-aに記録されたOriginal", exact: true })).toBeVisible();
   await expectNoAxeViolations(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath("candidate-comparison-1440x900.png") });
   await page.screenshot({ path: testInfo.outputPath("candidate-comparison.png"), fullPage: true });
 
   await page.setViewportSize({ width: 375, height: 900 });
@@ -89,8 +104,11 @@ test("candidates sharing Original and Current are compared side by side and each
   await page.waitForURL("**/creator-sessions/candidate-d/candidates");
   await expect(cards(page)).toHaveCount(4);
   await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
-  // An undecided candidate shows its state alone, not an "unavailable" decision.
+  // An undecided candidate shows its state alone: no "unavailable" decision
+  // and no time row before a decision exists.
   await expect(cards(page).first().locator("[data-candidate-state]")).toHaveText("レビュー待ち");
+  await expect(cards(page).first().locator("[data-candidate-time]")).toHaveCount(0);
+  await expect(cards(page).first()).not.toContainText("取得できません");
   await expect(page.locator("form")).toHaveCount(0);
 
   await cards(page).first().getByRole("link", { name: "candidate-d", exact: true }).click();
@@ -104,6 +122,7 @@ test("candidates sharing Original and Current are compared side by side and each
   await compareLink(page, 4).click();
   await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
   await expect(cards(page).first().locator("[data-candidate-state]")).toHaveText("完了 採用");
+  await expect(cards(page).first().locator("[data-candidate-time]")).toContainText("判断を記録した時刻");
 });
 
 test("long session names and subjects wrap inside cards and the breadcrumb on a narrow screen", async ({ page, app }) => {
@@ -126,6 +145,26 @@ test("long session names and subjects wrap inside cards and the breadcrumb on a 
   expect(clipped).toEqual([]);
   await expect(page.getByRole("link", { name: longName, exact: true }).first()).toBeVisible();
   await expectNoAxeViolations(page);
+
+  // The session-page link, longest in English, wraps instead of overflowing.
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/short-name?lang=en`);
+  const link = page.getByRole("link", { name: "Compare 2 candidates with the same Original and Current", exact: true });
+  await expect(link).toBeVisible();
+  expect(await link.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // With its head Commit gone, the long-named session's references cannot be
+  // read: the page shows only the warning, with the name wrapped, and no image.
+  const head = app.cli("refs", project).split("\n").find((line) => line.startsWith(`decision/creator/${longName}\t`)).split("\t")[1];
+  const [kind, , , digest] = head.split(":");
+  await rm(path.join(project, "cas/objects", kind, digest.slice(0, 2), digest.slice(2)));
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/${longName}/candidates?lang=ja`);
+  const notice = page.locator("[data-candidate-references-unavailable]");
+  await expect(notice).toBeVisible();
+  await expect(page.locator("img[data-synapse-image]")).toHaveCount(0);
+  expect(await notice.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expectNoAxeViolations(page);
 });
 
 test("AI outputs load only as they come into view, and the page reads in English and without JavaScript", async ({ browser, app }) => {
@@ -141,9 +180,9 @@ test("AI outputs load only as they come into view, and the page reads in English
     const imageReads = [];
     page.on("request", (request) => { if (request.url().includes("/images/")) imageReads.push(new URL(request.url()).pathname); });
     await page.goto(`${app.origin}/projects/reviews/creator-sessions/english-b?lang=en`);
-    await page.getByRole("link", { name: "Compare the 2 candidates with the same Original and Current", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Compare candidates with the same Original and Current", level: 1 })).toBeVisible();
-    await expect(page.locator("[data-candidates-unverified]")).toContainText("unverified overview");
+    await page.getByRole("link", { name: "Compare 2 candidates with the same Original and Current", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Compare candidates", level: 1 })).toBeVisible();
+    await expect(page.locator("[data-candidates-unverified]")).toContainText("That choice is not verified.");
     // On a narrow screen the last card is far below the fold: its verified
     // read starts only when it is scrolled near the viewport.
     const originalImage = page.getByRole("img", { name: "Original recorded in english-b", exact: true });

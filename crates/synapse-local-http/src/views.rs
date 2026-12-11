@@ -1,7 +1,8 @@
 use axum::http::StatusCode;
 use synapse_local_service::{
-    ArchiveState, CreatorReport, CreatorSessionDetail, CreatorSessionDiagnostic,
-    CreatorSessionState, CreatorSessionSummary, ProjectState, ServiceError,
+    ArchiveState, CreatorCandidateGroup, CreatorReport, CreatorSessionDetail,
+    CreatorSessionDiagnostic, CreatorSessionState, CreatorSessionSummary, MAX_CREATOR_CANDIDATES,
+    MAX_CREATOR_SESSION_SUMMARIES, ProjectState, ServiceError,
 };
 
 use crate::i18n::Messages;
@@ -651,6 +652,10 @@ pub(crate) struct CandidateView {
     pub(crate) image_alt: String,
     /// Empty when no decision has been recorded.
     pub(crate) decision_text: String,
+    /// False for a review still waiting in this process, which has no
+    /// recorded time yet; a persisted session whose time cannot be read still
+    /// shows "unavailable".
+    pub(crate) show_time: bool,
 }
 
 /// The recorded decision of a candidate. A session awaiting review or left
@@ -662,6 +667,75 @@ pub(crate) fn candidate_decision_text(m: &Messages, summary: &CreatorSessionSumm
         (None, CreatorSessionState::Complete) => m.project.unavailable_value.into(),
         (None, CreatorSessionState::PendingReview | CreatorSessionState::Incomplete) => {
             String::new()
+        }
+    }
+}
+
+/// The candidate comparison page, prepared from one unverified grouping.
+pub(crate) struct CandidatesPageView {
+    pub(crate) references_available: bool,
+    /// Original and Current, loaded once from the opened session.
+    pub(crate) references: Vec<ImageView>,
+    pub(crate) candidates: Vec<CandidateView>,
+    /// Matching sessions beyond the display cap, linked by name only.
+    pub(crate) other_matches: Vec<String>,
+    pub(crate) limits: String,
+    /// Empty unless more candidates matched than are shown.
+    pub(crate) shown_note: String,
+    /// Empty unless the project has more sessions than were compared.
+    pub(crate) comparison_note: String,
+}
+
+impl CandidatesPageView {
+    pub(crate) fn new(
+        m: &Messages,
+        project_key: &str,
+        session: &str,
+        group: CreatorCandidateGroup,
+    ) -> Self {
+        let image_url = |candidate: &str, role: &str| {
+            format!("/api/v1/projects/{project_key}/creator-sessions/{candidate}/images/{role}")
+        };
+        let references = ["original", "current"]
+            .into_iter()
+            .map(|role| ImageView {
+                label: m.role_label(role),
+                alt: m.candidate_reference_alt(role, session),
+                url: image_url(session, role),
+                oid: String::new(),
+                download_name: format!("{session}-{role}.bin"),
+            })
+            .collect();
+        let shown = group.candidates.len();
+        let candidates = group
+            .candidates
+            .into_iter()
+            .map(|summary| CandidateView {
+                opened: summary.session == session,
+                image_url: image_url(&summary.session, "ai-output"),
+                image_alt: m.candidate_output_alt(&summary.session),
+                decision_text: candidate_decision_text(m, &summary),
+                show_time: summary.recorded_at.is_some()
+                    || summary.state != CreatorSessionState::PendingReview,
+                summary: SessionSummaryView::new(m, summary),
+            })
+            .collect();
+        Self {
+            references_available: group.references_available,
+            references,
+            candidates,
+            other_matches: group.other_matches,
+            limits: m.candidates_limits(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES),
+            shown_note: if group.matched > shown {
+                m.candidates_shown(shown, group.matched)
+            } else {
+                String::new()
+            },
+            comparison_note: if group.comparison_limited {
+                m.candidates_comparison_limited(MAX_CREATOR_SESSION_SUMMARIES)
+            } else {
+                String::new()
+            },
         }
     }
 }

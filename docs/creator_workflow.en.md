@@ -220,16 +220,18 @@ candidate and decide each one: use "try another candidate" when Original and
 Current stay the same, or one `synapse inbox put` per candidate from an AI
 agent. There is no single review that chooses among several candidates.
 
-In releases after v1.5.0, a session page shows "Compare the N candidates with
-the same Original and Current" when other sessions record the same Original
-and Current. The comparison shows the shared Original and Current once and
-each candidate's AI output side by side. Open a candidate by its session name
-to record Adopt, Reject, or Defer as usual. The page only displays: it changes
-no records, picks no candidate, and performs no registration or difference
-analysis. The grouping is an unverified overview. The opened session is
-compared only with the sessions in the session list (at most 200), and at
-most six candidates are shown, the opened session first. When more match, the
-link says "(6 of N shown)".
+In releases after v1.5.0, a session page shows "Compare N candidates with the
+same Original and Current" when other sessions record the same Original and
+Current. The comparison shows the shared Original and Current in the same grid
+and at the same size as each candidate's AI output. Open a candidate by its
+session name to record Adopt, Reject, or Defer as usual. The page only
+displays: it changes no records, picks no candidate, and performs no
+registration or difference analysis. Which sessions appear together comes
+from the session list overview and is not verified; each image is loaded after
+its own session's record is checked. The opened session is compared with at
+most 200 sessions in the session list, and at most six candidates are shown,
+the opened session first. When more match, the link says "(6 of N shown)" and
+the page names the others below the images.
 
 ## Bring in a script-output candidate through Inbox
 

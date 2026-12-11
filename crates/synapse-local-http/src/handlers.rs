@@ -25,9 +25,9 @@ use crate::templates::{
     ReuseTemplate, SessionTemplate,
 };
 use crate::views::{
-    ArchiveView, CandidateView, HttpFailure, ImageView, ProjectCardView, RefView, ReflogView,
+    ArchiveView, CandidatesPageView, HttpFailure, ProjectCardView, RefView, ReflogView,
     SessionPageView, SessionSummaryView, archive_checksum_preview, archive_state_label,
-    archive_state_tone, candidate_decision_text, project_state_label, project_state_tone,
+    archive_state_tone, project_state_label, project_state_tone,
 };
 
 pub(crate) const MAX_DECISION_JSON_BYTES: usize = 8 * 1024;
@@ -1424,6 +1424,7 @@ pub(crate) async fn session_page(
     } else {
         String::new()
     };
+    let candidates_hint = m.candidates_hint(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES);
     render_template(
         &state,
         m,
@@ -1477,6 +1478,7 @@ pub(crate) async fn session_page(
             report_decision_head: &view.report_decision_head,
             derived_sessions: &derived_sessions,
             candidates_link: &candidates_link,
+            candidates_hint: &candidates_hint,
         },
     )
 }
@@ -1516,42 +1518,7 @@ pub(crate) async fn candidates_page(
             }
         };
 
-    let image_url = |candidate: &str, role: &str| {
-        format!("/api/v1/projects/{project_key}/creator-sessions/{candidate}/images/{role}")
-    };
-    let references = ["original", "current"]
-        .into_iter()
-        .map(|role| ImageView {
-            label: m.role_label(role),
-            alt: m.candidate_reference_alt(role, &session),
-            url: image_url(&session, role),
-            oid: String::new(),
-            download_name: format!("{session}-{role}.bin"),
-        })
-        .collect::<Vec<_>>();
-    let shown = group.candidates.len();
-    let candidates = group
-        .candidates
-        .into_iter()
-        .map(|summary| CandidateView {
-            opened: summary.session == session,
-            image_url: image_url(&summary.session, "ai-output"),
-            image_alt: m.candidate_output_alt(&summary.session),
-            decision_text: candidate_decision_text(m, &summary),
-            summary: SessionSummaryView::new(m, summary),
-        })
-        .collect::<Vec<_>>();
-    let limits = m.candidates_limits(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES);
-    let shown_note = if group.matched > shown {
-        m.candidates_shown(shown, group.matched)
-    } else {
-        String::new()
-    };
-    let comparison_note = if group.comparison_limited {
-        m.candidates_comparison_limited(MAX_CREATOR_SESSION_SUMMARIES)
-    } else {
-        String::new()
-    };
+    let view = CandidatesPageView::new(m, &project_key, &session, group);
     render_template(
         &state,
         m,
@@ -1562,12 +1529,7 @@ pub(crate) async fn candidates_page(
             project_key: &project_key,
             project_label: &project_label,
             session: &session,
-            references_available: group.references_available,
-            references: &references,
-            candidates: &candidates,
-            limits: &limits,
-            shown_note: &shown_note,
-            comparison_note: &comparison_note,
+            view: &view,
         },
     )
 }
