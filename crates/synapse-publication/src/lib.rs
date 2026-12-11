@@ -170,12 +170,15 @@ impl fmt::Display for PublicationError {
             // not echo the local repository path.
             Self::Repository(error) if error.code() == "read_only_source_busy" => formatter
                 .write_str(
-                    "read-only source is busy; stop every process that writes the repository, \
-                     including synapse serve (Ctrl-C), and retry. If none is running and \
-                     refs.sqlite3-wal or refs.sqlite3-shm remains, run `synapse fsck <repo>` once: \
-                     opening the repository lets SQLite move committed changes into refs.sqlite3 \
-                     and remove those files. Do not delete them by hand; they can hold committed \
-                     Ref updates",
+                    "read-only source is busy; stop every SynapseGit process that uses the \
+                     repository, including synapse serve, and retry. If refs.sqlite3-wal, -shm, \
+                     or -journal still remains, do not delete it by hand: it can hold committed \
+                     changes. Only if this repository's own SynapseGit process stopped abruptly \
+                     (kill -9, crash, power loss), first copy refs.sqlite3 and every \
+                     refs.sqlite3-* file somewhere safe, then run `synapse fsck <repo>` once and \
+                     retry. If the file came from copying or restoring a repository by hand, \
+                     restore an export archive into a new repository instead. Full steps: \
+                     \"If export says the repository is busy\" in docs/creator_workflow.en.md",
                 ),
             Self::Repository(error) => error.fmt(formatter),
             Self::Creator(error) => error.fmt(formatter),

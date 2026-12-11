@@ -36,7 +36,8 @@ cargo +1.88.0 build --release --locked -p synapse-cli
 ```
 
 terminalに表示された`http://127.0.0.1:8787`をbrowserで開き、終了時はCtrl-Cを押す。`kill`やservice managerが
-送るSIGTERMでも同じく処理中のrequestを終えてrepositoryを閉じてから終了する。hostは
+送るSIGTERMでも同じく、処理中のrequestを最大10秒待ってrepositoryを閉じてから終了する。2回目のCtrl-Cか
+SIGTERMでは待たずに終了する。hostは
 `127.0.0.1`固定で、network共有用のoverrideはない。複数projectは`--project KEY=PATH`を繰り返して登録する。
 この例では`init`でrepositoryを明示的に作る。`synapse serve`は既存の空directoryも初期化できるが、存在しないpathと非空の非repositoryを拒否する。v0.8.0はproject画面からsessionを作成でき、
 後述の`creator-run`で同じpathへ作成したsessionも表示できる。
@@ -355,8 +356,9 @@ source repository内への出力も拒否する。export前に`synapse serve`と
 最大512 MiBのsource SQLite main fileをprivate temporary fileへcopyしながらSHA-256を計算し、copy後に
 再読したsource SHA-256との一致を確認する。source SQLiteは直接openせず、temporary copyだけをopenする。
 `-wal`／`-shm`／`-journal` sidecarまたはdigest不一致は`read_only_source_busy`となり、512 MiB超過は拒否する。
-writerがないのに`-wal`／`-shm`が残る場合は、削除せず`synapse fsck <repo>`を一度実行してcommit済みの変更を
-`refs.sqlite3`へ戻す。exportが発見するcomplete／incomplete creator sessionは合計最大100件である。output parentは既存のreal
+sidecarは手で削除しない。このrepository自身のprocessが突然止まって残った場合だけ、`refs.sqlite3`とすべての
+`refs.sqlite3-*`をコピーしてから`synapse fsck <repo>`を一度実行する。手作業のコピーや復元で残った場合は
+archiveから復元する（[手順](./creator_workflow.md#exportがrepositoryを使用中と報告したとき)）。exportが発見するcomplete／incomplete creator sessionは合計最大100件である。output parentは既存のreal
 directory、destinationは不存在を要求する。raw asset renderingとremote uploadは対象外である。exact
 sidecar形式とbundle inventoryは[CLI reference](./cli_reference.md#synapse-present-cli)を参照する。
 

@@ -445,10 +445,18 @@ fn busy_source_error_is_stable_and_does_not_echo_the_local_repository_path() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.starts_with("read_only_source_busy:"), "{stderr}");
     assert!(!stderr.contains(repository.to_str().unwrap()), "{stderr}");
-    // The message names a recovery that keeps the sidecars: a normal open
-    // folds a leftover WAL back, while deleting it can lose committed Refs.
-    assert!(stderr.contains("synapse fsck <repo>"), "{stderr}");
-    assert!(stderr.contains("Do not delete them by hand"), "{stderr}");
+    // The message names a recovery that keeps the sidecars: they can hold
+    // committed changes, so they are copied first and never deleted, and a
+    // normal open applies them only when they belong to this database.
+    for step in [
+        "do not delete it by hand",
+        "copy refs.sqlite3 and every refs.sqlite3-* file",
+        "synapse fsck <repo>",
+        "restore an export archive",
+        "docs/creator_workflow.en.md",
+    ] {
+        assert!(stderr.contains(step), "missing {step:?}: {stderr}");
+    }
     assert_eq!(fs::read(wal).unwrap(), b"BUSY_CANARY");
     assert!(!destination.exists());
 }

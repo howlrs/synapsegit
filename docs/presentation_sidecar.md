@@ -55,7 +55,8 @@ synapse present preview BUNDLE
 ```
 
 `preview`は既存bundleを検証して入口を表示するコマンドです。exportが`read_only_source_busy`を
-返したらwriterを停止してください。writerがないのに`refs.sqlite3-wal`／`refs.sqlite3-shm`が残る場合は、
-fileを削除せず`synapse fsck SOURCE`を一度実行すると、SQLiteがcommit済みの変更を`refs.sqlite3`へ移して
-fileを削除します。説明文ファイルの作成、bundle生成・検証、外部共有は
+返したら、sourceを使うSynapseGit processをすべて停止してください。残った`refs.sqlite3-wal`・`-shm`・`-journal`は
+手で削除しないでください。sourceのprocessが突然止まって残った場合だけ、`refs.sqlite3`とすべての
+`refs.sqlite3-*`をコピーしてから`synapse fsck SOURCE`を一度実行します。手順と、手作業のコピーで残った場合の
+対処は[Creator操作ガイド](creator_workflow.md#exportがrepositoryを使用中と報告したとき)を参照してください。説明文ファイルの作成、bundle生成・検証、外部共有は
 それぞれ別の操作です。詳細は[CLI reference](cli_reference.md)を参照してください。

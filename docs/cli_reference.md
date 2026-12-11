@@ -111,10 +111,12 @@ source repositoryを作成せず、CAS、Refs、reflogへ書き込まずにbundl
 copy後にsourceを再読して計算したSHA-256との一致を確認して、temporary copyだけをSQLiteでopenする。
 `refs.sqlite3-wal`／`refs.sqlite3-shm`／`refs.sqlite3-journal`の存在、またはcopy中のsource変更によるdigest不一致は
 `read_only_source_busy`でfail closedし、512 MiB超過は拒否する。`synapse serve`はCtrl-CでもSIGTERMでも
-repositoryを閉じてから終了するため、sidecarは残らない。SIGKILLやcrashの後など、writerが動いていないのに
-`refs.sqlite3-wal`／`refs.sqlite3-shm`が残る場合は、`synapse fsck <repo>`を一度実行する。通常のopenとcloseで
-SQLiteがcommit済みの変更を`refs.sqlite3`へ移し、sidecarを削除する。sidecarは手で削除しない。commit済みの
-Ref更新を含むことがある。SQLiteがread用sidecarを
+repositoryを閉じてから終了するため、sidecarは残らない（処理中のrequestは最大10秒待ち、2回目のsignalでは
+待たない）。sidecarはcommit済みのRef更新を含むことがあるため、手で削除しない。このrepository自身のprocessが
+SIGKILL、crash、停電で止まって残った場合だけ、`refs.sqlite3`とすべての`refs.sqlite3-*`を先に安全な場所へ
+コピーしてから`synapse fsck <repo>`を一度実行する。`fsck`はrepositoryを作成しない。手作業のコピーや復元で
+残ったsidecarなら実行せず、archiveから`synapse restore`する。手順は
+[Creator操作ガイド](./creator_workflow.md#exportがrepositoryを使用中と報告したとき)を参照する。SQLiteがread用sidecarを
 必要とする場合もtemporary copyの隣だけに作り、source repositoryには作らない。destinationはsource
 repository自身またはその子directoryにできず、parentは既存のreal directory、destination自身は不存在で
 なければならない。生成fileを同じparent内のstaging directoryへ書込み・syncした後、対応platformでは

@@ -159,16 +159,23 @@ token is generated in memory and injected into the served application; it is
 not printed in the URL or accepted as a query parameter.
 
 SIGTERM, which `kill PID`, service managers, and test harnesses send, stops it
-the same way as Ctrl-C: requests in progress finish, a review still waiting
-for a decision ends with its proposal incomplete, as on any restart, and the
-repository is closed, so no `refs.sqlite3-wal` or `refs.sqlite3-shm` remains.
-`kill -9` (SIGKILL), a crash, or a power loss cannot close it. If those files
-remain while no SynapseGit process uses the repository,
-`synapse present export` refuses it with `read_only_source_busy`; run
-`synapse fsck PATH` once, which opens and closes the repository normally so
-SQLite moves the committed changes into `refs.sqlite3` and removes the files.
-Do not delete them by hand: they can hold committed Ref updates, such as a
-review's proposal.
+the same way as Ctrl-C. It stops accepting connections and lets open requests
+finish for up to 10 seconds; a second Ctrl-C or SIGTERM stops it without
+waiting. Repository work that is already running still completes, a review
+still waiting for a decision ends with its proposal incomplete, as on any
+restart, and the repository is closed, so no `refs.sqlite3-wal` or
+`refs.sqlite3-shm` remains. A stop requested while the server is starting
+takes effect once it has started.
+
+`kill -9` (SIGKILL), a crash, or a power loss cannot close the repository, and
+`synapse present export` then refuses it with `read_only_source_busy`. Do not
+delete those files: they can hold committed Ref updates, such as a review's
+proposal. When they were left by this repository's own process, copy
+`refs.sqlite3` with every `refs.sqlite3-*` file to a safe place, then run
+`synapse fsck PATH` once. If they came from copying or restoring files by
+hand, do not run it; follow
+[If export says the repository is busy](../../docs/creator_workflow.en.md#if-export-says-the-repository-is-busy)
+instead.
 
 `--project KEY=PATH` may be repeated. Keys must match
 `[a-z][a-z0-9-]{0,63}`; duplicate keys and duplicate canonical paths are

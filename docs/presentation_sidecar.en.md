@@ -75,10 +75,12 @@ synapse present preview BUNDLE
 ```
 
 `preview` verifies an existing bundle and prints its entry point. If export
-reports `read_only_source_busy`, stop every writer. If `refs.sqlite3-wal` or
-`refs.sqlite3-shm` remains with no writer running, run `synapse fsck SOURCE`
-once instead of deleting the files: SQLite moves the committed changes into
-`refs.sqlite3` and removes them. A
+reports `read_only_source_busy`, stop every SynapseGit process that uses the
+source. Do not delete a remaining `refs.sqlite3-wal`, `-shm`, or `-journal`.
+Only if the source's own process stopped abruptly, copy `refs.sqlite3` and
+every `refs.sqlite3-*` file first, then run `synapse fsck SOURCE` once. For the
+steps, and for files left by a hand-made copy, see
+[If export says the repository is busy](./creator_workflow.en.md#if-export-says-the-repository-is-busy). A
 complete derived session is refused, as is a whole-project export containing
 one. Existing public v1 bundles remain verifiable.
 

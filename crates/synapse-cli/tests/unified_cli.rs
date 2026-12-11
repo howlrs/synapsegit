@@ -1,15 +1,15 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use synapse_core::Repository;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
@@ -371,18 +371,7 @@ const SQLITE_SIDECARS: [&str; 3] = [
     "refs.sqlite3-shm",
     "refs.sqlite3-journal",
 ];
-
-/// Kill a server that a failed assertion left running.
-struct ServerProcess(std::process::Child);
-
-impl Drop for ServerProcess {
-    fn drop(&mut self) {
-        if matches!(self.0.try_wait(), Ok(None)) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-}
+const REVIEW_SESSION: &str = "signal-probe";
 
 fn present_sidecars(repository: &Path) -> Vec<&'static str> {
     SQLITE_SIDECARS
@@ -391,15 +380,124 @@ fn present_sidecars(repository: &Path) -> Vec<&'static str> {
         .collect()
 }
 
-/// Send one HTTP/1.1 request that asks the server to close the connection,
-/// and return the status code with the raw response body.
-fn http_exchange(address: &str, head: &str, body: &[u8]) -> (u16, String) {
-    use std::io::{Read, Write};
+/// One running `synapse serve` (or `synapse-local`) process for one project.
+/// Dropping it kills a server that a failed assertion left running.
+struct LocalServer {
+    child: Child,
+    address: String,
+    stderr: Arc<Mutex<String>>,
+    reader: Option<thread::JoinHandle<()>>,
+}
 
-    let mut stream = TcpStream::connect(address).unwrap();
+impl LocalServer {
+    fn start(program: &Path, prefix: Option<&str>, repository: &Path) -> Self {
+        let project = format!("demo={}", repository.display());
+        let mut child = Command::new(program)
+            .args(prefix)
+            .args(["--project", &project, "--port", "0"])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let log = Arc::new(Mutex::new(String::new()));
+        let reader_log = Arc::clone(&log);
+        let (origin_sender, origin_receiver) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                if let Some(origin) = line.strip_prefix("SynapseGit Local is available at ") {
+                    let _ = origin_sender.send(origin.to_owned());
+                }
+                let mut log = reader_log.lock().unwrap();
+                log.push_str(&line);
+                log.push('\n');
+            }
+        });
+        let mut server = Self {
+            child,
+            address: String::new(),
+            stderr: log,
+            reader: Some(reader),
+        };
+        let origin = origin_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| {
+                panic!(
+                    "server did not report its loopback origin within ten seconds:\n{}",
+                    server.stderr()
+                )
+            });
+        server.address = origin.strip_prefix("http://").unwrap().to_owned();
+        server
+    }
+
+    fn stderr(&self) -> String {
+        self.stderr.lock().unwrap().clone()
+    }
+
+    fn signal(&self, signal: &str) {
+        let sent = Command::new("kill")
+            .args([signal, &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "could not send {signal} to the server");
+    }
+
+    /// Wait for the process to exit, failing with its stderr after `limit`.
+    fn wait_for_exit(&mut self, limit: Duration) -> ExitStatus {
+        let deadline = Instant::now() + limit;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                if let Some(reader) = self.reader.take() {
+                    reader.join().unwrap();
+                }
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "server did not exit within {limit:?}; stderr:\n{}",
+                self.stderr()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Wait until the listener is closed, which shows the server has taken
+    /// a stop request and stopped accepting connections.
+    fn wait_until_not_accepting(&self) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while TcpStream::connect(&self.address).is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "server kept accepting connections after a stop request; stderr:\n{}",
+                self.stderr()
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+impl Drop for LocalServer {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn connect(address: &str) -> TcpStream {
+    let stream = TcpStream::connect(address).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
+    stream
+}
+
+/// Send one HTTP/1.1 request that asks the server to close the connection,
+/// and return the status code with the raw response body.
+fn http_exchange(address: &str, head: &str, body: &[u8]) -> (u16, String) {
+    let mut stream = connect(address);
     stream.write_all(head.as_bytes()).unwrap();
     stream.write_all(body).unwrap();
     let mut response = Vec::new();
@@ -417,26 +515,30 @@ fn http_exchange(address: &str, head: &str, body: &[u8]) -> (u16, String) {
     (status, body)
 }
 
-/// Leave one creator review pending through the same browser API the
-/// project page uses. The server retains a writable Ref database connection
-/// for the review until the process stops.
-fn begin_pending_review(address: &str, session: &str) {
+/// Read the local API token that the project page gives the browser.
+fn local_token(address: &str) -> String {
     let (status, page) = http_exchange(
         address,
         &format!("GET /projects/demo HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"),
         b"",
     );
     assert_eq!(status, 200, "{page}");
-    let token = page
-        .split_once(r#"name="synapse-local-token" content=""#)
+    page.split_once(r#"name="synapse-local-token" content=""#)
         .and_then(|(_, rest)| rest.split_once('"'))
         .map(|(token, _)| token.to_owned())
-        .expect("the project page must carry the local API token");
+        .expect("the project page must carry the local API token")
+}
 
+/// Leave one creator review pending through the same browser API the
+/// project page uses. The server retains a writable Ref database connection
+/// for the review until the process stops, so SQLite keeps its WAL sidecars.
+fn begin_pending_review(server: &LocalServer, repository: &Path) {
+    let address = &server.address;
+    let token = local_token(address);
     let boundary = "synapse-signal-test-boundary";
     let mut body = Vec::new();
     for (name, value) in [
-        ("session", session),
+        ("session", REVIEW_SESSION),
         ("subject_label", "Signal test"),
         ("creator_name", "Signal tester"),
     ] {
@@ -476,6 +578,82 @@ fn begin_pending_review(address: &str, session: &str) {
         &body,
     );
     assert_eq!(status, 201, "{response}");
+    // Precondition: the retained review holds the database open, the state
+    // an abrupt stop leaves behind.
+    assert!(
+        !present_sidecars(repository).is_empty(),
+        "a pending review should hold the Ref database open"
+    );
+}
+
+/// Start an upload whose body stops arriving, and return its connection once
+/// the upload handler is reading the body (the server sent `100 Continue`).
+fn start_stalled_upload(address: &str) -> TcpStream {
+    let token = local_token(address);
+    let boundary = "synapse-stalled-upload";
+    let mut stream = connect(address);
+    stream
+        .write_all(
+            format!(
+                "POST /api/v1/projects/demo/creator-sessions HTTP/1.1\r\nHost: {address}\r\n\
+                 Origin: http://{address}\r\nx-synapse-local-token: {token}\r\n\
+                 Content-Type: multipart/form-data; boundary={boundary}\r\n\
+                 Content-Length: 1048576\r\nExpect: 100-continue\r\n\r\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let mut interim = [0_u8; 64];
+    let read = stream.read(&mut interim).unwrap();
+    assert!(
+        interim[..read].starts_with(b"HTTP/1.1 100"),
+        "the upload handler did not start reading the body: {:?}",
+        String::from_utf8_lossy(&interim[..read])
+    );
+    stream
+        .write_all(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"session\"\r\n\
+                 Content-Type: text/plain; charset=utf-8\r\n\r\nstall"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    stream
+}
+
+/// The Ref database was closed cleanly: no sidecar remains, read-only
+/// publication export works, and the pending review's committed proposal Ref
+/// is in the database.
+fn assert_closed_and_exportable(case: &str, repository: &Path, bundle: &Path) {
+    assert_eq!(
+        present_sidecars(repository),
+        Vec::<&str>::new(),
+        "{case}: the Ref database was not closed"
+    );
+    let export = run(&[
+        "present",
+        "export",
+        repository.to_str().unwrap(),
+        bundle.to_str().unwrap(),
+    ]);
+    assert!(
+        export.status.success(),
+        "{case}: {}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    let refs = run(&["refs", repository.to_str().unwrap()]);
+    assert!(
+        refs.status.success(),
+        "{case}: {}",
+        String::from_utf8_lossy(&refs.stderr)
+    );
+    assert!(
+        String::from_utf8(refs.stdout)
+            .unwrap()
+            .contains(&format!("proposal/creator-agent/{REVIEW_SESSION}\t")),
+        "{case}: the pending proposal Ref was lost"
+    );
 }
 
 #[test]
@@ -494,73 +672,108 @@ fn stop_signals_close_the_ref_database_before_read_only_export() {
     ] {
         let repository = temporary.join(format!("{case}-repository"));
         Repository::open(&repository).unwrap();
-        let project = format!("demo={}", repository.display());
-        let mut server = ServerProcess(
-            Command::new(&program)
-                .args(prefix)
-                .args(["--project", &project, "--port", "0"])
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        let stderr = server.0.stderr.take().unwrap();
-        let (origin_sender, origin_receiver) = mpsc::channel();
-        let stderr_reader = thread::spawn(move || {
-            for line in BufReader::new(stderr).lines() {
-                let Ok(line) = line else { break };
-                if let Some(origin) = line.strip_prefix("SynapseGit Local is available at ") {
-                    let _ = origin_sender.send(origin.to_owned());
-                }
-            }
-        });
-        let origin = origin_receiver
-            .recv_timeout(Duration::from_secs(10))
-            .unwrap_or_else(|_| {
-                panic!("{case}: server did not report its loopback origin within ten seconds")
-            });
-        let address = origin.strip_prefix("http://").unwrap().to_owned();
+        let mut server = LocalServer::start(&program, prefix, &repository);
+        begin_pending_review(&server, &repository);
 
-        begin_pending_review(&address, "signal-probe");
-        // Precondition: the retained review keeps the database in WAL mode
-        // with live sidecars, the state an abrupt stop used to leave behind.
+        server.signal(signal);
+        let status = server.wait_for_exit(Duration::from_secs(20));
         assert!(
-            !present_sidecars(&repository).is_empty(),
-            "{case}: a pending review should hold the Ref database open"
+            status.success(),
+            "{case}: stop was not graceful: {status}\n{}",
+            server.stderr()
         );
-
-        let sent = Command::new("kill")
-            .args([signal, &server.0.id().to_string()])
-            .status()
-            .unwrap();
-        assert!(sent.success(), "{case}: could not signal the server");
-        let status = server.0.wait().unwrap();
-        stderr_reader.join().unwrap();
-        assert!(status.success(), "{case}: stop was not graceful: {status}");
-        assert_eq!(
-            present_sidecars(&repository),
-            Vec::<&str>::new(),
-            "{case}: the Ref database was not closed"
-        );
-
-        let bundle = temporary.join(format!("{case}-bundle"));
-        let export = run(&[
-            "present",
-            "export",
-            repository.to_str().unwrap(),
-            bundle.to_str().unwrap(),
-        ]);
-        assert!(
-            export.status.success(),
-            "{case}: {}",
-            String::from_utf8_lossy(&export.stderr)
-        );
-        // The review's committed proposal Ref reached the main database file.
-        let refs = run(&["refs", repository.to_str().unwrap()]);
-        assert!(
-            String::from_utf8(refs.stdout)
-                .unwrap()
-                .contains("proposal/creator-agent/signal-probe\t"),
-            "{case}: the pending proposal Ref was lost"
-        );
+        assert_closed_and_exportable(case, &repository, &temporary.join(format!("{case}-bundle")));
     }
+}
+
+#[test]
+fn a_stalled_upload_delays_a_stop_only_for_the_bounded_drain() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.join("repository");
+    Repository::open(&repository).unwrap();
+    let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+    begin_pending_review(&server, &repository);
+    let stalled = start_stalled_upload(&server.address);
+
+    server.signal("-TERM");
+    // The drain is 10 seconds; the rest is slack for a loaded machine.
+    let status = server.wait_for_exit(Duration::from_secs(25));
+    drop(stalled);
+    let stderr = server.stderr();
+    assert!(
+        status.success(),
+        "stop was not graceful: {status}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Open requests did not finish within 10 seconds"),
+        "{stderr}"
+    );
+    assert_closed_and_exportable("drain", &repository, &temporary.join("bundle"));
+}
+
+#[test]
+fn a_second_stop_signal_closes_stalled_requests_at_once() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.join("repository");
+    Repository::open(&repository).unwrap();
+    let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+    begin_pending_review(&server, &repository);
+    let stalled = start_stalled_upload(&server.address);
+
+    server.signal("-TERM");
+    server.wait_until_not_accepting();
+    server.signal("-INT");
+    // Well under the 10 second drain that the first signal started.
+    let status = server.wait_for_exit(Duration::from_secs(5));
+    drop(stalled);
+    let stderr = server.stderr();
+    assert!(
+        status.success(),
+        "stop was not graceful: {status}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Stopping without waiting for open requests."),
+        "{stderr}"
+    );
+    assert_closed_and_exportable("second-signal", &repository, &temporary.join("bundle"));
+}
+
+/// The documented recovery after an abrupt stop that no handler can catch.
+#[test]
+fn fsck_recovers_a_repository_left_by_a_killed_server() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.join("repository");
+    Repository::open(&repository).unwrap();
+    let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+    begin_pending_review(&server, &repository);
+    server.signal("-KILL");
+    let status = server.wait_for_exit(Duration::from_secs(10));
+    assert!(!status.success(), "SIGKILL cannot be handled: {status}");
+    let left = present_sidecars(&repository);
+    assert!(left.contains(&"refs.sqlite3-wal"), "{left:?}");
+
+    let refused = run(&[
+        "present",
+        "export",
+        repository.to_str().unwrap(),
+        temporary.join("refused-bundle").to_str().unwrap(),
+    ]);
+    assert!(!refused.status.success());
+    let refused = String::from_utf8(refused.stderr).unwrap();
+    assert!(refused.starts_with("read_only_source_busy:"), "{refused}");
+
+    // Copy the database with every sidecar first, as the guide says.
+    let saved = temporary.join("saved-ref-database");
+    fs::create_dir(&saved).unwrap();
+    for name in ["refs.sqlite3"].into_iter().chain(left.iter().copied()) {
+        fs::copy(repository.join(name), saved.join(name)).unwrap();
+    }
+    let fsck = run(&["fsck", repository.to_str().unwrap()]);
+    assert!(
+        fsck.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fsck.stderr)
+    );
+    assert!(String::from_utf8(fsck.stdout).unwrap().contains("issues=0"));
+    assert_closed_and_exportable("fsck-recovery", &repository, &temporary.join("bundle"));
 }

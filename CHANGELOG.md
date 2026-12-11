@@ -18,14 +18,21 @@ milestone.
   SIGTERM ended the process at once, so a review still waiting for a decision
   left `refs.sqlite3-wal` and `refs.sqlite3-shm` beside the repository, and
   `synapse present export` then failed with `read_only_source_busy` even though
-  nothing was running. Requests in progress now finish and the repository is
-  closed first. `kill -9` or a crash still cannot close it.
-- The `read_only_source_busy` message says how to recover: stop every process
-  that writes the repository, and if those files remain with none running, run
-  `synapse fsck` on the repository once. Opening it moves the committed changes
-  into `refs.sqlite3` and removes the files. Deleting them by hand can lose
-  committed Ref updates, such as a review's proposal. The error code is
-  unchanged.
+  nothing was running. Open requests now get up to 10 seconds to finish, and a
+  second Ctrl-C or SIGTERM stops without waiting; before, one stalled request
+  kept the server running after Ctrl-C and further Ctrl-C did nothing.
+  Repository work already running still completes before the repository is
+  closed. A stop requested during startup takes effect once the server has
+  started, instead of interrupting the creation of a repository. `kill -9` or a
+  crash still cannot close the repository.
+- The `read_only_source_busy` message says how to recover. Stop every
+  SynapseGit process that uses the repository. Files left beside
+  `refs.sqlite3` can hold committed changes, such as a review's proposal, so
+  never delete them: if this repository's own process stopped abruptly, copy
+  them with `refs.sqlite3` and run `synapse fsck` once; if they came from
+  copying or restoring files by hand, restore an export archive instead. See
+  "If export says the repository is busy" in the Creator workflow. The error
+  code is unchanged.
 
 ## [1.5.0] - 2026-11-07
 

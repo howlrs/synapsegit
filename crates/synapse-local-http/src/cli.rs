@@ -1,11 +1,13 @@
 use crate::build_local_application;
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::future::IntoFuture;
 use std::io::{self, Write};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 use synapse_local_service::{LocalService, ProjectRegistration};
 
 const DEFAULT_PORT: u16 = 8787;
@@ -53,6 +55,15 @@ pub fn immediate_exit(
 
 async fn run(args: Vec<String>) -> Result<(), RunError> {
     let cli = parse_args(args)?;
+    // Install the stop handlers before any repository is opened or
+    // initialized. A stop request that arrives during startup is then held
+    // until the server is ready and handled as an ordinary graceful stop,
+    // instead of ending the process halfway through creating a repository.
+    let mut stop = StopSignals::install().map_err(|error| {
+        RunError::failure(format!(
+            "could not install the stop signal handlers: {error}"
+        ))
+    })?;
     let registrations = cli
         .projects
         .into_iter()
@@ -132,47 +143,105 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
     }
     let application = build_local_application(service, address.port())
         .map_err(|error| RunError::failure(error.to_string()))?;
-    // Install the stop handlers before announcing the origin, so a stop
-    // request sent as soon as the address is printed still shuts down
-    // gracefully instead of terminating with the repository still open.
-    let shutdown = shutdown_signal()
-        .map_err(|_| RunError::failure("could not install the stop signal handlers"))?;
     eprintln!("SynapseGit Local is available at {}", application.origin());
     eprintln!("Press Ctrl-C to stop. No network sharing is enabled.");
 
-    axum::serve(listener, application.into_router())
-        .with_graceful_shutdown(shutdown)
-        .await
-        .map_err(|_| RunError::failure("the loopback HTTP server stopped unexpectedly"))?;
+    serve_until_stopped(listener, application.into_router(), &mut stop).await
+}
+
+/// How long a stop request lets open requests finish before closing them.
+const SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
+
+/// Serve until the first stop request, then stop accepting connections and
+/// let open requests finish for at most [`SHUTDOWN_DRAIN`]. A second stop
+/// request ends that wait at once.
+///
+/// Either way this returns normally. Dropping the server and then the Tokio
+/// runtime drops the application and its retained creator reviews, which
+/// closes their SQLite connections so SQLite checkpoints and removes the WAL.
+/// Runtime shutdown cancels connection tasks, but it waits for repository
+/// work that is already running on the blocking pool, so a write in progress
+/// still completes; blocking work that has not started is not run.
+async fn serve_until_stopped(
+    listener: tokio::net::TcpListener,
+    router: axum::Router,
+    stop: &mut StopSignals,
+) -> Result<(), RunError> {
+    let unexpected = |_| RunError::failure("the loopback HTTP server stopped unexpectedly");
+    let (begin_drain, drain_requested) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            let _ = drain_requested.await;
+        })
+        .into_future();
+    tokio::pin!(server);
+
+    tokio::select! {
+        finished = &mut server => return finished.map_err(unexpected),
+        () = stop.recv() => {}
+    }
+    let _ = begin_drain.send(());
+    tokio::select! {
+        finished = &mut server => finished.map_err(unexpected)?,
+        () = tokio::time::sleep(SHUTDOWN_DRAIN) => eprintln!(
+            "Open requests did not finish within {} seconds; stopping without them.",
+            SHUTDOWN_DRAIN.as_secs()
+        ),
+        () = stop.recv() => {
+            eprintln!("Stopping without waiting for open requests.");
+        }
+    }
     Ok(())
 }
 
-/// Resolve on the first stop request.
+/// Stop requests: Ctrl-C (SIGINT) and, on Unix, SIGTERM, which `kill`,
+/// service managers, and test harnesses send.
 ///
-/// On Unix, SIGTERM (sent by `kill`, service managers, and test harnesses)
-/// takes the same graceful path as Ctrl-C (SIGINT). Without it the default
-/// SIGTERM action ends the process before a retained creator review closes
-/// its writable SQLite connection, leaving `refs.sqlite3-wal`/`-shm` beside
-/// the repository and making read-only publication export fail as busy.
+/// Without a SIGTERM handler the default action ends the process before a
+/// retained creator review closes its writable SQLite connection, leaving
+/// `refs.sqlite3-wal`/`-shm` beside the repository and making read-only
+/// publication export fail as busy. The handlers stay installed for the whole
+/// process, so later signals are still observed while open requests drain.
 #[cfg(unix)]
-fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()> + Send + 'static> {
-    use tokio::signal::unix::{SignalKind, signal};
-
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    Ok(async move {
-        tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
-        }
-    })
+struct StopSignals {
+    interrupt: tokio::signal::unix::Signal,
+    terminate: tokio::signal::unix::Signal,
 }
 
+#[cfg(unix)]
+impl StopSignals {
+    fn install() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        Ok(Self {
+            interrupt: signal(SignalKind::interrupt())?,
+            terminate: signal(SignalKind::terminate())?,
+        })
+    }
+
+    /// Wait for the next stop request. Cancel-safe: a signal that arrives
+    /// while another `select!` branch wins is kept for the next call.
+    async fn recv(&mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+}
+
+/// Other platforms keep Ctrl-C only, registered on first wait as before.
 #[cfg(not(unix))]
-fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()> + Send + 'static> {
-    Ok(async {
+struct StopSignals;
+
+#[cfg(not(unix))]
+impl StopSignals {
+    fn install() -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    async fn recv(&mut self) {
         let _ = tokio::signal::ctrl_c().await;
-    })
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
