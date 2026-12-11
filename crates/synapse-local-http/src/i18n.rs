@@ -648,7 +648,6 @@ message_section! {
         reference_eyebrow: "共通の参照画像", "Shared reference";
         opened_session: "開いたセッション", "Opened session";
         none_found: "同じOriginalとCurrentを記録した他のセッションは見つかりませんでした。", "No other session with the same Original and Current was found.";
-        others_label: "ほかに一致したセッション:", "Other matching sessions:";
         noscript: "画像の表示にはJavaScriptが必要です。セッション名から各セッションを開けます。", "Showing the images requires JavaScript. You can still open each session from its name.";
     }
 }
@@ -924,6 +923,9 @@ impl Messages {
             Locale::Ja => format!(
                 "{matched}件のうち{shown}件を表示しています。ほかのセッションは画像の下に名前で示します。"
             ),
+            Locale::En if matched == shown + 1 => format!(
+                "Showing {shown} of {matched} candidates. The other is named below the images."
+            ),
             Locale::En => format!(
                 "Showing {shown} of {matched} candidates. The others are named below the images."
             ),
@@ -938,6 +940,15 @@ impl Messages {
             Locale::En => format!(
                 "This project has more than {compared_max} sessions, so older sessions outside the list were not compared."
             ),
+        }
+    }
+
+    /// The label before the matching sessions that are not shown.
+    pub(crate) fn candidates_others_label(&self, count: usize) -> &'static str {
+        match (self.locale, count) {
+            (Locale::Ja, _) => "ほかに一致したセッション:",
+            (Locale::En, 1) => "Other matching session:",
+            (Locale::En, _) => "Other matching sessions:",
         }
     }
 

@@ -42,12 +42,21 @@ test("candidates sharing Original and Current are compared side by side and each
   await expect(page.getByRole("heading", { name: "候補を並べて比較", level: 1 })).toBeVisible();
   await expect(page.locator("[data-candidates-unverified]")).toContainText("この選び方は検証していません。");
   // On a 1440×900 first screen the first candidate's image sits beside the
-  // references at the same width, before any scrolling.
+  // references at the same width, before any scrolling. Measure only after
+  // the first row has decoded, so loading cannot change the layout.
+  for (const image of [
+    page.locator('[data-reference="Original"] img'),
+    page.locator('[data-reference="Current"] img'),
+    cards(page).first().locator("img"),
+  ]) {
+    await expect(image).toHaveAttribute("src", /^blob:/u);
+    await expect.poll(() => image.evaluate((node) => node.complete && node.naturalWidth > 0)).toBe(true);
+  }
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const firstPreview = await cards(page).first().locator(".media-card__preview").boundingBox();
   const referencePreview = await page.locator('[data-reference="Current"] .media-card__preview').boundingBox();
   expect(firstPreview.y + firstPreview.height).toBeLessThanOrEqual(900);
   expect(Math.abs(firstPreview.width - referencePreview.width)).toBeLessThan(1);
-  await expect(cards(page).first().locator("img")).toHaveAttribute("src", /^blob:/u);
   await expect(page.locator("[data-candidate-limits]")).toContainText("最大200件");
   await expect(cards(page)).toHaveCount(3);
   expect(await cards(page).evaluateAll((nodes) => nodes.map((node) => node.dataset.candidate))).toEqual(
@@ -123,6 +132,34 @@ test("candidates sharing Original and Current are compared side by side and each
   await expect(cards(page).first()).toHaveAttribute("data-candidate", "candidate-d");
   await expect(cards(page).first().locator("[data-candidate-state]")).toHaveText("完了 採用");
   await expect(cards(page).first().locator("[data-candidate-time]")).toContainText("判断を記録した時刻");
+});
+
+test("each image that cannot be shown is announced once, naming it", async ({ page, app }, testInfo) => {
+  const directory = testInfo.outputPath("problem-images");
+  await mkdir(directory, { recursive: true });
+  const broken = path.join(directory, "broken.png");
+  const opaque = path.join(directory, "opaque.bin");
+  await writeFile(broken, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]));
+  await writeFile(opaque, "opaque attachment, not an image");
+  const project = app.projectPath("reviews");
+  for (const [session, aiOutput] of [["problem-broken", broken], ["problem-opaque", opaque], ["problem-fine", output]]) {
+    app.cli("creator-run", project, session, original, current, aiOutput,
+      "--subject", "Problem images", "--creator", "Browser tester", "--decision", "defer");
+  }
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/problem-fine/candidates`);
+  for (const image of await page.locator("img[data-synapse-image]").all()) await image.scrollIntoViewIfNeeded();
+  const region = page.locator("[data-synapse-image-failures]");
+  await expect(region).toHaveAttribute("aria-atomic", "false");
+  await expect(region).toHaveAttribute("aria-relevant", "additions");
+  // One line per problem: a decode failure (error) and a download-only file
+  // (warning, reported outside the fetch failure path). Loads are silent.
+  await expect(region.locator("p")).toHaveCount(2);
+  expect((await region.locator("p").allTextContents()).sort()).toEqual([
+    "problem-brokenのAI output: 画像を表示できません。画像データが破損しているか、ブラウザーが対応していません。",
+    "problem-opaqueのAI output: この画面では表示できない形式です。確認済みの元ファイルをダウンロードして確認してください。",
+  ]);
+  await expect(cards(page).filter({ hasText: "problem-opaque" }).getByRole("link", { name: "確認済みの元ファイルをダウンロード", exact: true })).toBeVisible();
+  await expect(cards(page).filter({ hasText: "problem-fine" }).locator("img")).toHaveAttribute("src", /^blob:/u);
 });
 
 test("long session names and subjects wrap inside cards and the breadcrumb on a narrow screen", async ({ page, app }) => {

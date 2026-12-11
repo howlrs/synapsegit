@@ -18,7 +18,7 @@
   {% if !view.shown_note.is_empty() %}<p class="field__hint" data-candidate-shown>{{ view.shown_note }}</p>{% endif %}
   {% if !view.comparison_note.is_empty() %}<p class="field__hint" data-candidate-comparison-limited>{{ view.comparison_note }}</p>{% endif %}
   {% if view.candidates.len() == 1 %}<p class="notice" data-candidate-none>{{ m.candidates.none_found }}</p>{% endif %}
-  <div id="candidate-image-failures" class="visually-hidden" role="status" data-synapse-image-failures></div>
+  <div id="candidate-image-failures" class="visually-hidden" role="status" aria-atomic="false" aria-relevant="additions" data-synapse-image-failures></div>
   <div class="media-grid candidate-grid">
     {% for image in view.references %}
     <figure class="media-card candidate-card" data-reference="{{ image.label }}" aria-labelledby="reference-{{ loop.index }}-heading">
@@ -46,7 +46,7 @@
     </figure>
     {% endfor %}
   </div>
-  {% if !view.other_matches.is_empty() %}<p class="candidate-others" data-candidate-others>{{ m.candidates.others_label }} {% for other in view.other_matches %}<a href="/projects/{{ project_key }}/creator-sessions/{{ other }}">{{ other }}</a>{% if !loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+  {% if !view.other_matches.is_empty() %}<p class="candidate-others" data-candidate-others>{{ m.candidates_others_label(view.other_matches.len()) }} {% for other in view.other_matches %}<a href="/projects/{{ project_key }}/creator-sessions/{{ other }}">{{ other }}</a>{% if !loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
 </section>
 {% endif %}
 {% endblock %}

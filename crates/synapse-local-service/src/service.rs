@@ -1621,7 +1621,13 @@ impl LocalService {
             .find(|summary| summary.session == session)
             .cloned()
             .ok_or_else(ServiceError::session_not_found)?;
-        let comparison_limited = sessions.len() > MAX_CREATOR_SESSION_SUMMARIES;
+        // Only a session other than the opened one left outside the compared
+        // rows means something was not compared; the opened session itself
+        // may sit just outside them.
+        let comparison_limited = sessions
+            .iter()
+            .skip(MAX_CREATOR_SESSION_SUMMARIES)
+            .any(|summary| summary.session != session);
         let rows = display_session_summaries(sessions);
         let references = shallow_reference_images(&repository, &opened);
         let references_available = references.is_some();

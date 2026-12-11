@@ -3698,7 +3698,10 @@ async fn candidate_comparison_shows_only_sessions_with_the_same_references() {
         5
     );
     assert_eq!(html.matches("role=\"status\"").count(), 1);
-    assert!(html.contains("role=\"status\" data-synapse-image-failures"));
+    // Each failure is announced once: later additions do not re-read earlier ones.
+    assert!(html.contains(
+        "role=\"status\" aria-atomic=\"false\" aria-relevant=\"additions\" data-synapse-image-failures"
+    ));
     assert_eq!(
         html.matches("data-failure-announcer=\"candidate-image-failures\"")
             .count(),
@@ -3830,6 +3833,14 @@ async fn candidate_comparison_states_how_many_matches_it_does_not_show() {
     assert_eq!(order[0], "candidate-0");
     assert!(html.contains("data-candidate-shown"));
     assert!(html.contains("7件のうち6件を表示しています。"));
+    let (_, english) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0/candidates",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(english.contains("Showing 6 of 7 candidates. The other is named below the images."));
+    assert!(english.contains("data-candidate-others>Other matching session: <a "));
     // The one match beyond the cap is named as a plain link.
     let others = &html[html.find("data-candidate-others").unwrap()..];
     assert!(others.starts_with("data-candidate-others>ほかに一致したセッション: <a href=\"/projects/demo/creator-sessions/candidate-1\">candidate-1</a></p>"), "{others:.200}");
@@ -3897,37 +3908,38 @@ async fn candidate_comparison_compares_only_the_session_list_window_and_says_so(
         ref_head(&repository, "proposal/creator-agent/opened-oldest"),
         ref_head(&repository, "decision/creator/opened-oldest"),
     );
-    // Newer than the opened session but older than every copy below, so it
-    // is just outside the 200 newest rows while sharing the references: it
-    // must be neither compared nor counted. Every Ref update gets its own
-    // later event, so the window does not depend on tie-breaking.
-    let mut sessions = vec!["outside-window".to_owned()];
-    sessions.extend(
-        (0..synapse_local_service::MAX_CREATOR_SESSION_SUMMARIES)
-            .map(|index| format!("copy-{index:03}")),
-    );
-    publish_session_copies(&mut repository, &heads, &sessions);
-    drop(repository);
+    // 200 copies newer than the opened session fill the window exactly. Every
+    // Ref update gets its own later event, so the window does not depend on
+    // tie-breaking.
+    let copies = (0..synapse_local_service::MAX_CREATOR_SESSION_SUMMARIES)
+        .map(|index| format!("copy-{index:03}"))
+        .collect::<Vec<_>>();
+    publish_session_copies(&mut repository, &heads, &copies);
+    let candidates_path = "/projects/demo/creator-sessions/opened-oldest/candidates";
 
-    let (status, html) = page_html(
-        &app,
-        "/projects/demo/creator-sessions/opened-oldest/candidates",
-        None,
-    )
-    .await;
+    // 201 sessions: only the opened one lies outside the 200 rows, so every
+    // other session was compared and nothing is reported as skipped.
+    let (status, html) = page_html(&app, candidates_path, None).await;
     assert_eq!(status, StatusCode::OK);
     let order = candidate_order(&html);
     assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
     // The opened session comes first although it is outside the window.
     assert_eq!(order[0], "opened-oldest");
-    assert!(
-        order[1..]
-            .iter()
-            .all(|session| session.starts_with("copy-"))
-    );
-    assert!(!html.contains("outside-window"));
-    // 200 compared rows plus the opened session; the matching session just
-    // outside the window is not counted.
+    assert!(html.contains("201件のうち6件を表示しています。"));
+    assert!(!html.contains("data-candidate-comparison-limited"));
+
+    // 202 sessions: a newer copy pushes the oldest copy out of the window.
+    // That matching session is now neither compared, shown, nor counted.
+    publish_session_copies(&mut repository, &heads, &["copy-newest".to_owned()]);
+    drop(repository);
+    let (status, html) = page_html(&app, candidates_path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    assert_eq!(order[0], "opened-oldest");
+    assert_eq!(order[1], "copy-newest");
+    assert!(!html.contains("copy-000"));
+    // 200 compared rows plus the opened session.
     assert!(html.contains("201件のうち6件を表示しています。"));
     assert!(html.contains("data-candidate-comparison-limited"));
     assert!(html.contains("このプロジェクトには200件を超えるセッションがあるため"));
@@ -3935,8 +3947,7 @@ async fn candidate_comparison_compares_only_the_session_list_window_and_says_so(
     let others = &html[html.find("data-candidate-others").unwrap()..];
     let others = &others[..others.find("</p>").unwrap()];
     assert_eq!(others.matches("<a href=").count(), 195);
-    assert!(order[1..].contains(&"copy-199"));
-    assert!(others.contains(">copy-000</a>"));
+    assert!(others.contains(">copy-001</a>"));
 
     let (status, html) =
         page_html(&app, "/projects/demo/creator-sessions/opened-oldest", None).await;

@@ -303,7 +303,8 @@ pub struct CreatorCandidateGroup {
     pub other_matches: Vec<String>,
     /// `candidates.len() + other_matches.len()`.
     pub matched: usize,
-    /// True when the project has more sessions than the rows compared.
+    /// True when a session other than the opened one was left outside the
+    /// compared rows.
     pub comparison_limited: bool,
 }
 

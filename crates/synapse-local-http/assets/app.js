@@ -520,7 +520,7 @@ function installAttachmentDownload(image, objectUrl) {
       setImageStatus(image, t("image.downloaded"), null);
     }, 0);
   };
-  setImageStatus(image, t("image.attachmentOnly"), "warning");
+  reportImageProblem(image, t("image.attachmentOnly"), "warning");
 }
 
 async function responseProblem(response) {
@@ -547,6 +547,14 @@ function announceImageFailure(image, message) {
   region.append(line);
 }
 
+// Every status that says an image cannot be shown goes through here, so a
+// page with a failures region announces it by name. Loading, size, and
+// download-done statuses stay silent.
+function reportImageProblem(image, message, tone) {
+  setImageStatus(image, message, tone);
+  announceImageFailure(image, message);
+}
+
 function clearImageFailureAnnouncements() {
   for (const region of document.querySelectorAll("[data-synapse-image-failures]")) region.replaceChildren();
 }
@@ -554,7 +562,7 @@ function clearImageFailureAnnouncements() {
 async function loadApiImage(image) {
   const source = image.dataset.url;
   if (!source) {
-    setImageStatus(image, t("image.sourceUnavailable"), "error");
+    reportImageProblem(image, t("image.sourceUnavailable"), "error");
     return;
   }
 
@@ -604,9 +612,7 @@ async function loadApiImage(image) {
     ) {
       revokeImageUrl(image);
       image.removeAttribute("src");
-      const message = publicErrorMessage(error);
-      setImageStatus(image, message, "error");
-      announceImageFailure(image, message);
+      reportImageProblem(image, publicErrorMessage(error), "error");
     }
   } finally {
     if (IMAGE_REQUESTS.get(image) === controller) {
