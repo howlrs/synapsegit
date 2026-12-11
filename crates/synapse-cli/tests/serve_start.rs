@@ -100,6 +100,7 @@ fn starting_without_a_project_explains_the_next_step_and_still_fails() {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod open {
     use super::*;
+    use std::cell::RefCell;
     use std::ffi::{OsStr, OsString};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpStream;
@@ -142,6 +143,11 @@ mod open {
     struct Server {
         child: Child,
         stderr: Receiver<String>,
+        /// Lines read while waiting for another one. Server lines may arrive
+        /// in either order (for example, the browser notice can come before
+        /// the origin line when stderr is written by another thread), so a
+        /// later wait looks here first.
+        earlier: RefCell<Vec<String>>,
         reader: Option<JoinHandle<()>>,
     }
 
@@ -193,22 +199,32 @@ mod open {
             Self {
                 child,
                 stderr,
+                earlier: RefCell::new(Vec::new()),
                 reader: Some(reader),
             }
         }
 
-        /// The next stderr line that `wanted` accepts, within [`WAIT`].
+        /// The first stderr line that `wanted` accepts, within [`WAIT`],
+        /// whether it arrived before or after the lines already consumed.
         fn line(&self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
+            {
+                let mut earlier = self.earlier.borrow_mut();
+                if let Some(index) = earlier.iter().position(|line| wanted(line)) {
+                    return earlier.remove(index);
+                }
+            }
             let deadline = Instant::now() + WAIT;
-            let mut skipped = Vec::new();
             loop {
                 match self
                     .stderr
                     .recv_timeout(deadline.saturating_duration_since(Instant::now()))
                 {
                     Ok(line) if wanted(&line) => return line,
-                    Ok(line) => skipped.push(line),
-                    Err(_) => panic!("no {what} within {WAIT:?}; stderr: {skipped:?}"),
+                    Ok(line) => self.earlier.borrow_mut().push(line),
+                    Err(_) => panic!(
+                        "no {what} within {WAIT:?}; stderr: {:?}",
+                        self.earlier.borrow()
+                    ),
                 }
             }
         }
