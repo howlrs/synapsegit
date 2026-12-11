@@ -15,8 +15,9 @@ milestone.
   browser tab icon, served from `/assets/icon.svg`; it replaces the "SG"
   letters in the header. The source is `docs/assets/brand/synapsegit-icon.svg`,
   a static SVG with no script, font, or external reference.
-  `docs/distribution.md` describes where it is used and how other sites may
-  reuse it.
+  `docs/distribution.md` describes where it is used and how to display it.
+  Like the name, the icon is not licensed for other uses: LICENSE Section 4(g)
+  requires the rights holders' written permission.
 
 ### Changed
 

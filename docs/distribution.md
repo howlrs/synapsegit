@@ -149,11 +149,13 @@ projectのiconは[`docs/assets/brand/synapsegit-icon.svg`](./assets/brand/synaps
 |---|---|---|
 | local applicationのheaderとbrowser tab | `crates/synapse-local-http/assets/icon.svg`（`/assets/icon.svg`として配信） | 正本とbyte単位で同一。container buildのcontextが`docs/`を含まないためcrate内に複製を置き、`synapse-local-http`のtestが一致を検査する |
 | README | 正本を相対pathで参照 | release archiveには同梱しない |
-| 外部の紹介site | 正本の複製 | 複製側に正本のpathを残す |
+| 権利者が運営する紹介site | 正本の複製 | 複製側に正本のpathを残す |
 
-変更するときは正本を編集し、crate内の複製を同じbyteで置き換える。外部siteで使うときは形、色、
-縦横比を変えず、16 px相当でも円2つとS字が区別できる大きさで表示する。PNGなどのrasterが必要な
-場合は正本から書き出す。repositoryにはrasterを置いていない。
+変更するときは正本を編集し、crate内の複製を同じbyteで置き換える。iconはSynapseGitのlogoであり、
+[`LICENSE`](../LICENSE) Section 4(g)により、このrepositoryとSynapseGit自身の表示の外で使うには
+権利者の書面による別許諾が要る（[日本語の要点](./license_ja.md)）。権利者のsiteや許諾を得た利用で
+表示するときは形、色、縦横比を変えず、16 px相当でも円2つとS字が区別できる大きさで表示する。
+PNGなどのrasterが必要な場合は正本から書き出す。repositoryにはrasterを置いていない。
 
 2026-11-11版は、ownerの依頼でAI agentがSVG sourceを直接記述した。画像生成toolの出力ではないため、
 [`assets/image-generation.json`](./assets/image-generation.json)には記録しない。GitHubのavatarや

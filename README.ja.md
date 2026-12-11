@@ -1,6 +1,6 @@
 # SynapseGit
 
-<img src="./docs/assets/brand/synapsegit-icon.svg" alt="" width="72" height="72" align="right">
+<img src="./docs/assets/brand/synapsegit-icon.svg" alt="SynapseGitのicon" width="72" height="72" align="right">
 
 [English](./README.md) | [日本語](./README.ja.md)
 
