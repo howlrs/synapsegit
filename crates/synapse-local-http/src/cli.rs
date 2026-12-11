@@ -389,7 +389,7 @@ impl RunError {
 fn print_help(program: &str, error_program: &str) -> ExitCode {
     write_stdout_line(
         format_args!(
-            "SynapseGit Local\n\nUsage:\n  {program} --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]\n\nThe server always binds to 127.0.0.1. --project and --import-root may be repeated.\nA --project PATH must be an existing directory: an empty one becomes a new project, and any other must already be a SynapseGit repository.\n--open opens the printed address in the default browser (open on macOS, xdg-open on Linux); if that fails, the server keeps running and prints the address to open yourself.\n--import-root enables manifest-last inbox candidates for exactly that project; paths must already exist, be directories, and not overlap repositories, archive root, or another import root."
+            "SynapseGit Local\n\nUsage:\n  {program} --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]\n\nThe server always binds to 127.0.0.1. --project and --import-root may be repeated.\nA --project PATH must be an existing directory: an empty one becomes a new project, and any other must already be a SynapseGit repository.\n--archive-root PATH turns on archive export, restore, and listing on the Maintenance page; PATH must be an existing directory outside the project directories.\n--open opens the printed address in the default browser (open on macOS, xdg-open on Linux); if that fails, the server keeps running and prints the address to open yourself.\n--import-root enables manifest-last inbox candidates for exactly that project; paths must already exist, be directories, and not overlap repositories, archive root, or another import root."
         ),
         error_program,
     )
@@ -415,11 +415,14 @@ Give it at least one project folder. The folder must already exist: an empty
 folder becomes a new project, and a folder that is not empty must already be
 a SynapseGit project. For example:
 
-  mkdir -p \"$HOME/SynapseGit/demo\"
-  {program} --project \"demo=$HOME/SynapseGit/demo\" --open
+  mkdir -p \"$HOME/SynapseGit/demo\" \"$HOME/SynapseGit/archives\"
+  {program} --project \"demo=$HOME/SynapseGit/demo\" \\
+    --archive-root \"$HOME/SynapseGit/archives\" --open
 
 \"demo\" is the project's short name: lowercase letters, digits and hyphens,
 starting with a letter. Add --label \"demo=My mural\" to show another name.
+--archive-root, an existing folder outside the project folder, turns on
+backup export and restore on the Maintenance page; without it they are off.
 --open opens the address in your browser. Press Ctrl-C to stop the server.
 For all options, run: {program} --help
 "

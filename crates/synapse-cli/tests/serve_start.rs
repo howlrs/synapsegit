@@ -67,7 +67,10 @@ fn starting_without_a_project_explains_the_next_step_and_still_fails() {
             "at least one project folder",
             "The folder must already exist",
             "becomes a new project",
-            &format!(r#"{program} --project "demo=$HOME/SynapseGit/demo" --open"#),
+            r#"mkdir -p "$HOME/SynapseGit/demo" "$HOME/SynapseGit/archives""#,
+            &format!(r#"{program} --project "demo=$HOME/SynapseGit/demo" \"#),
+            r#"--archive-root "$HOME/SynapseGit/archives" --open"#,
+            "turns on\nbackup export and restore",
             r#"--label "demo="#,
             &format!("{program} --help"),
         ] {

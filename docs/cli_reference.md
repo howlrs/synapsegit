@@ -210,7 +210,7 @@ synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--im
 - `--project`、`--label`、`--import-root`をどれも指定しない場合（引数なしの`synapse serve`など）は、serverを起動せず、
   次の操作の案内をstderrへ出す。1行目は`synapse serve: no --project folder was given, so the server did not start.`
   （互換linkでは`synapse-local:`で始まる）。続けて、用途、folderが既に存在する必要があること、空folderが新しいprojectになること、
-  `$HOME`を展開しないままの起動例、`--label`と`--open`の使い方、全optionを見る`--help`を示す。利用者のpathは表示しない。
+  `$HOME`を展開しないままの起動例（`--archive-root`と`--open`を含む）、`--label`の使い方、`--archive-root`（project folderの外にある既存folder）で「管理」画面のbackupのexport／restoreが有効になること、全optionを見る`--help`を示す。利用者のpathは表示しない。
   exit codeは従来どおり1で、scriptやAIエージェントはserverが起動しなかったことを判別できる。
   `--label`または`--import-root`だけを指定した場合は、従来の1行error
   `at least one --project key=path registration is required`を出す。

@@ -19,7 +19,8 @@ milestone.
   what to do next instead of printing only
   `at least one --project key=path registration is required`: what the app is
   for, that an empty folder becomes a new project, an example command, how to
-  show another name with `--label`, and where to find all options. The exit
+  show another name with `--label`, that `--archive-root` turns on backup
+  export and restore on the Maintenance page, and where to find all options. The exit
   status stays 1, so scripts and AI agents can still tell that no server
   started. Projects are not saved between starts yet; each start still needs
   its `--project` options.
