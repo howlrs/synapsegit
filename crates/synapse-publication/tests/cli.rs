@@ -445,6 +445,10 @@ fn busy_source_error_is_stable_and_does_not_echo_the_local_repository_path() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.starts_with("read_only_source_busy:"), "{stderr}");
     assert!(!stderr.contains(repository.to_str().unwrap()), "{stderr}");
+    // The message names a recovery that keeps the sidecars: a normal open
+    // folds a leftover WAL back, while deleting it can lose committed Refs.
+    assert!(stderr.contains("synapse fsck <repo>"), "{stderr}");
+    assert!(stderr.contains("Do not delete them by hand"), "{stderr}");
     assert_eq!(fs::read(wal).unwrap(), b"BUSY_CANARY");
     assert!(!destination.exists());
 }

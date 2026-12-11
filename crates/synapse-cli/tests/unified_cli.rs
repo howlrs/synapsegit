@@ -365,3 +365,202 @@ fn serve_starts_only_on_ipv4_loopback() {
         "server did not accept a TCP connection at {origin} (status: {status})"
     );
 }
+
+const SQLITE_SIDECARS: [&str; 3] = [
+    "refs.sqlite3-wal",
+    "refs.sqlite3-shm",
+    "refs.sqlite3-journal",
+];
+
+/// Kill a server that a failed assertion left running.
+struct ServerProcess(std::process::Child);
+
+impl Drop for ServerProcess {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn present_sidecars(repository: &Path) -> Vec<&'static str> {
+    SQLITE_SIDECARS
+        .into_iter()
+        .filter(|name| repository.join(name).exists())
+        .collect()
+}
+
+/// Send one HTTP/1.1 request that asks the server to close the connection,
+/// and return the status code with the raw response body.
+fn http_exchange(address: &str, head: &str, body: &[u8]) -> (u16, String) {
+    use std::io::{Read, Write};
+
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    stream.write_all(body).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let response = String::from_utf8_lossy(&response).into_owned();
+    let status = response
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or_else(|| panic!("malformed HTTP response: {response}"));
+    let body = response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
+
+/// Leave one creator review pending through the same browser API the
+/// project page uses. The server retains a writable Ref database connection
+/// for the review until the process stops.
+fn begin_pending_review(address: &str, session: &str) {
+    let (status, page) = http_exchange(
+        address,
+        &format!("GET /projects/demo HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"),
+        b"",
+    );
+    assert_eq!(status, 200, "{page}");
+    let token = page
+        .split_once(r#"name="synapse-local-token" content=""#)
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(token, _)| token.to_owned())
+        .expect("the project page must carry the local API token");
+
+    let boundary = "synapse-signal-test-boundary";
+    let mut body = Vec::new();
+    for (name, value) in [
+        ("session", session),
+        ("subject_label", "Signal test"),
+        ("creator_name", "Signal tester"),
+    ] {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\
+                 Content-Type: text/plain; charset=utf-8\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
+        );
+    }
+    for (name, bytes) in [
+        ("original_image", b"signal test original".as_slice()),
+        ("current_image", b"signal test current".as_slice()),
+        ("ai_output", b"signal test AI proposal".as_slice()),
+    ] {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; \
+                 filename=\"{name}.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let (status, response) = http_exchange(
+        address,
+        &format!(
+            "POST /api/v1/projects/demo/creator-sessions HTTP/1.1\r\nHost: {address}\r\n\
+             Origin: http://{address}\r\nx-synapse-local-token: {token}\r\n\
+             Content-Type: multipart/form-data; boundary={boundary}\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        ),
+        &body,
+    );
+    assert_eq!(status, 201, "{response}");
+}
+
+#[test]
+fn stop_signals_close_the_ref_database_before_read_only_export() {
+    let temporary = TempDirectory::new();
+    let local = temporary.join("synapse-local");
+    symlink(binary(), &local).unwrap();
+
+    // SIGTERM is what `kill`, service managers, and test harnesses send; it
+    // must take the same graceful path as Ctrl-C (SIGINT), for the canonical
+    // command and the compatibility alias alike.
+    for (case, program, prefix, signal) in [
+        ("serve-int", binary(), Some("serve"), "-INT"),
+        ("serve-term", binary(), Some("serve"), "-TERM"),
+        ("alias-term", local.clone(), None, "-TERM"),
+    ] {
+        let repository = temporary.join(format!("{case}-repository"));
+        Repository::open(&repository).unwrap();
+        let project = format!("demo={}", repository.display());
+        let mut server = ServerProcess(
+            Command::new(&program)
+                .args(prefix)
+                .args(["--project", &project, "--port", "0"])
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap(),
+        );
+        let stderr = server.0.stderr.take().unwrap();
+        let (origin_sender, origin_receiver) = mpsc::channel();
+        let stderr_reader = thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                if let Some(origin) = line.strip_prefix("SynapseGit Local is available at ") {
+                    let _ = origin_sender.send(origin.to_owned());
+                }
+            }
+        });
+        let origin = origin_receiver
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap_or_else(|_| {
+                panic!("{case}: server did not report its loopback origin within ten seconds")
+            });
+        let address = origin.strip_prefix("http://").unwrap().to_owned();
+
+        begin_pending_review(&address, "signal-probe");
+        // Precondition: the retained review keeps the database in WAL mode
+        // with live sidecars, the state an abrupt stop used to leave behind.
+        assert!(
+            !present_sidecars(&repository).is_empty(),
+            "{case}: a pending review should hold the Ref database open"
+        );
+
+        let sent = Command::new("kill")
+            .args([signal, &server.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(sent.success(), "{case}: could not signal the server");
+        let status = server.0.wait().unwrap();
+        stderr_reader.join().unwrap();
+        assert!(status.success(), "{case}: stop was not graceful: {status}");
+        assert_eq!(
+            present_sidecars(&repository),
+            Vec::<&str>::new(),
+            "{case}: the Ref database was not closed"
+        );
+
+        let bundle = temporary.join(format!("{case}-bundle"));
+        let export = run(&[
+            "present",
+            "export",
+            repository.to_str().unwrap(),
+            bundle.to_str().unwrap(),
+        ]);
+        assert!(
+            export.status.success(),
+            "{case}: {}",
+            String::from_utf8_lossy(&export.stderr)
+        );
+        // The review's committed proposal Ref reached the main database file.
+        let refs = run(&["refs", repository.to_str().unwrap()]);
+        assert!(
+            String::from_utf8(refs.stdout)
+                .unwrap()
+                .contains("proposal/creator-agent/signal-probe\t"),
+            "{case}: the pending proposal Ref was lost"
+        );
+    }
+}

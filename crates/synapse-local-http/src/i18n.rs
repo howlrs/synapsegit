@@ -666,7 +666,7 @@ message_section! {
         next_help: "ダウンロードはpresentation.tomlの作成だけです。画像・thumbnailを含めず、Coreの記録を書き換えません。外部への公開・共有も行いません。", "The download only creates presentation.toml. It contains no images or thumbnails, does not rewrite Core records, and does not publish or share anything externally.";
         step_stop_writers: "localhostアプリを含むsourceへのwriterを停止し、checkpoint済みのsourceを用意します。", "Stop every writer to the source, including this localhost app, and prepare a checkpointed source.";
         step_export: "既存CLIのsynapse-present exportで、ダウンロードしたファイルを--presentationに指定します。", "Run the existing CLI command synapse-present export with the downloaded file as --presentation.";
-        step_preview: "synapse-present previewで生成したbundleを検証します。read_only_source_busyの場合はwriter停止とcheckpointを確認してください。", "Verify the generated bundle with synapse-present preview. If it reports read_only_source_busy, check that writers are stopped and the source is checkpointed.";
+        step_preview: "synapse-present previewで生成したbundleを検証します。exportがread_only_source_busyを返した場合はwriterを停止します。writerがないのにrefs.sqlite3-walが残る場合は、ファイルを削除せず、sourceへsynapse fsckを一度実行してください。", "Verify the generated bundle with synapse-present preview. If export reports read_only_source_busy, stop every writer. If refs.sqlite3-wal remains with no writer running, run synapse fsck on the source once instead of deleting the file.";
         step_share: "外部共有は生成物を確認した後の別操作です。", "Sharing externally is a separate step after you review the output.";
         example_intro: "実行例（SOURCE・BUNDLE・SESSIONは自分のローカルパスに置き換えます）：", "Example (replace SOURCE, BUNDLE, and SESSION with your own local values):";
     }

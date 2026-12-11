@@ -11,6 +11,22 @@ milestone.
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
+### Fixed
+
+- `synapse serve` and `synapse-local` stop cleanly on SIGTERM, which `kill`,
+  service managers, and test harnesses send, as they already did on Ctrl-C.
+  SIGTERM ended the process at once, so a review still waiting for a decision
+  left `refs.sqlite3-wal` and `refs.sqlite3-shm` beside the repository, and
+  `synapse present export` then failed with `read_only_source_busy` even though
+  nothing was running. Requests in progress now finish and the repository is
+  closed first. `kill -9` or a crash still cannot close it.
+- The `read_only_source_busy` message says how to recover: stop every process
+  that writes the repository, and if those files remain with none running, run
+  `synapse fsck` on the repository once. Opening it moves the committed changes
+  into `refs.sqlite3` and removes the files. Deleting them by hand can lose
+  committed Ref updates, such as a review's proposal. The error code is
+  unchanged.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added

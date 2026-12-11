@@ -54,6 +54,8 @@ synapse present export SOURCE BUNDLE --session SESSION --presentation presentati
 synapse present preview BUNDLE
 ```
 
-`preview`は既存bundleを検証して入口を表示するコマンドです。`read_only_source_busy`なら
-writer停止・checkpointを確認してください。説明文ファイルの作成、bundle生成・検証、外部共有は
+`preview`は既存bundleを検証して入口を表示するコマンドです。exportが`read_only_source_busy`を
+返したらwriterを停止してください。writerがないのに`refs.sqlite3-wal`／`refs.sqlite3-shm`が残る場合は、
+fileを削除せず`synapse fsck SOURCE`を一度実行すると、SQLiteがcommit済みの変更を`refs.sqlite3`へ移して
+fileを削除します。説明文ファイルの作成、bundle生成・検証、外部共有は
 それぞれ別の操作です。詳細は[CLI reference](cli_reference.md)を参照してください。

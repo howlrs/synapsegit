@@ -158,6 +158,18 @@ URL in a browser. Press Ctrl-C in the terminal to stop it. The browser session
 token is generated in memory and injected into the served application; it is
 not printed in the URL or accepted as a query parameter.
 
+SIGTERM, which `kill PID`, service managers, and test harnesses send, stops it
+the same way as Ctrl-C: requests in progress finish, a review still waiting
+for a decision ends with its proposal incomplete, as on any restart, and the
+repository is closed, so no `refs.sqlite3-wal` or `refs.sqlite3-shm` remains.
+`kill -9` (SIGKILL), a crash, or a power loss cannot close it. If those files
+remain while no SynapseGit process uses the repository,
+`synapse present export` refuses it with `read_only_source_busy`; run
+`synapse fsck PATH` once, which opens and closes the repository normally so
+SQLite moves the committed changes into `refs.sqlite3` and removes the files.
+Do not delete them by hand: they can hold committed Ref updates, such as a
+review's proposal.
+
 `--project KEY=PATH` may be repeated. Keys must match
 `[a-z][a-z0-9-]{0,63}`; duplicate keys and duplicate canonical paths are
 rejected. `--label KEY=LABEL` is optional. The default port is `8787`; select a

@@ -74,8 +74,11 @@ synapse present export SOURCE BUNDLE --session SESSION --presentation presentati
 synapse present preview BUNDLE
 ```
 
-`preview` verifies an existing bundle and prints its entry point. If it reports
-`read_only_source_busy`, stop writers and check the database checkpoint. A
+`preview` verifies an existing bundle and prints its entry point. If export
+reports `read_only_source_busy`, stop every writer. If `refs.sqlite3-wal` or
+`refs.sqlite3-shm` remains with no writer running, run `synapse fsck SOURCE`
+once instead of deleting the files: SQLite moves the committed changes into
+`refs.sqlite3` and removes them. A
 complete derived session is refused, as is a whole-project export containing
 one. Existing public v1 bundles remain verifiable.
 

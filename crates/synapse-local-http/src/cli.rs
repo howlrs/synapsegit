@@ -132,18 +132,47 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
     }
     let application = build_local_application(service, address.port())
         .map_err(|error| RunError::failure(error.to_string()))?;
+    // Install the stop handlers before announcing the origin, so a stop
+    // request sent as soon as the address is printed still shuts down
+    // gracefully instead of terminating with the repository still open.
+    let shutdown = shutdown_signal()
+        .map_err(|_| RunError::failure("could not install the stop signal handlers"))?;
     eprintln!("SynapseGit Local is available at {}", application.origin());
     eprintln!("Press Ctrl-C to stop. No network sharing is enabled.");
 
     axum::serve(listener, application.into_router())
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(shutdown)
         .await
         .map_err(|_| RunError::failure("the loopback HTTP server stopped unexpectedly"))?;
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+/// Resolve on the first stop request.
+///
+/// On Unix, SIGTERM (sent by `kill`, service managers, and test harnesses)
+/// takes the same graceful path as Ctrl-C (SIGINT). Without it the default
+/// SIGTERM action ends the process before a retained creator review closes
+/// its writable SQLite connection, leaving `refs.sqlite3-wal`/`-shm` beside
+/// the repository and making read-only publication export fail as busy.
+#[cfg(unix)]
+fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()> + Send + 'static> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+#[cfg(not(unix))]
+fn shutdown_signal() -> io::Result<impl std::future::Future<Output = ()> + Send + 'static> {
+    Ok(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
 }
 
 #[derive(Debug, Eq, PartialEq)]
