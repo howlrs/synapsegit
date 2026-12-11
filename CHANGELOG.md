@@ -21,7 +21,8 @@ milestone.
   though nothing had changed. Such a page may still leave the new review out
   until it is reloaded. A review whose Refs another program moved is still
   refused when the decision is recorded, and stays refused after that, even
-  if the Refs are moved back.
+  if the Refs are moved back. Until a decision is tried, moving the Refs back
+  to the same heads makes the review available to decide again.
 
 ## [1.5.0] - 2026-11-07
 

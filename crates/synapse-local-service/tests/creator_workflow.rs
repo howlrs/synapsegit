@@ -470,8 +470,8 @@ fn externally_moved_review_refs_are_never_overlaid_and_the_decision_stays_refuse
             .unwrap_err();
         assert_eq!(refused.code(), "creator_review_state_lost", "{moved}");
 
-        // Once a decision is refused, the refusal is final: moving the Ref back does not revive the
-        // review, and the refused decision wrote nothing.
+        // Once a decision is refused, the refusal is final: moving the Ref
+        // back does not revive the review, and the refusal wrote nothing.
         move_ref(other_head, review_head, 501);
         let retried = service
             .decide_creator_session(

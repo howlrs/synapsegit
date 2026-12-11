@@ -356,7 +356,7 @@ impl PendingRegistry {
                 }
                 PendingEntryState::Ready(_) => ServiceError::new(
                     "creator_session_exists",
-                    "The creator session already has a pending review.",
+                    "A creator session with this name already exists.",
                     false,
                 ),
                 PendingEntryState::OutcomeUnknown => ServiceError::review_state_lost(),
@@ -1773,7 +1773,7 @@ impl LocalService {
     /// before the registry lock was taken; a mismatch here says nothing about
     /// the entry, which is only left out of this view. Writers recheck the
     /// live heads under the writer lock and invalidate there: `claim_ready`,
-    /// `restore_ready_after_error`, and the end of a begin.
+    /// `restore_ready_after_error`, and the end of the begin that published it.
     fn ready_pending(
         &self,
         project_key: &str,
@@ -3792,14 +3792,26 @@ mod tests {
 
     impl PageRaceFixture {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "synapse-local-service-{name}-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&root);
-            fs::create_dir_all(root.join("repository")).unwrap();
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             // Publication refuses symlinked parents such as macOS `/var`.
-            let root = root.canonicalize().unwrap();
+            let parent = std::env::temp_dir().canonicalize().unwrap();
+            // Only a directory this fixture created is ever removed: an
+            // existing path, including a symlink, is skipped, never reused.
+            let root = (0..64)
+                .find_map(|_| {
+                    let candidate = parent.join(format!(
+                        "synapse-local-service-{name}-{}-{}",
+                        std::process::id(),
+                        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    ));
+                    match fs::create_dir(&candidate) {
+                        Ok(()) => Some(candidate),
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                        Err(error) => panic!("test directory could not be created: {error}"),
+                    }
+                })
+                .expect("a fresh test directory name is available");
+            fs::create_dir(root.join("repository")).unwrap();
             let service = LocalService::new([ProjectRegistration::new(
                 "project",
                 "Project",

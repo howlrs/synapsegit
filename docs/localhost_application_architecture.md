@@ -535,14 +535,15 @@ no-publication application denial may return to ready only after both live Refs
 are rechecked; panic, storage ambiguity, or any unexpected Ref state becomes
 `outcome_unknown` and is never retried automatically. Read-only views never
 change an entry: a view whose Ref snapshot predates or differs from a ready
-entry's heads omits that overlay and shows the Refs alone. Only the begin or
-decision request, holding the project writer gate, turns such a mismatch into
-`outcome_unknown` after rechecking the live Refs. Until such a request runs, a
-ready entry whose Refs another program moves away and back to the same heads is
-shown and decidable again, because views compare heads by OID. Pending/outcome-unknown
-entries have no age-based eviction; the UI must complete available reviews or
-diagnose the session, and restart still converts retained history to the
-documented incomplete state.
+entry's heads omits that overlay and shows the Refs alone. Only requests that
+hold the project writer gate turn such a mismatch into `outcome_unknown` after
+rechecking the live Refs: a decision for that entry, or the begin request that
+just published it, which rechecks only its own entry. Until such a request
+runs, a ready entry whose Refs another program moves away and back to the same
+heads is shown and decidable again, because views compare heads by OID.
+Pending/outcome-unknown entries have no age-based eviction; the UI must
+complete available reviews or diagnose the session, and restart still converts
+retained history to the documented incomplete state.
 
 The service does not reconstruct admission from Projection rows or a stored
 Ref/head after restart: those values are not the same-instance capability that
