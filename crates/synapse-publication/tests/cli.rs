@@ -607,7 +607,7 @@ fn a_symlinked_output_or_sidecar_keeps_its_own_refusal() {
     assert_eq!(
         stderr_line(&run(&export_arguments(&repository, &linked_output, &[]))),
         format!(
-            "destination_exists: refusing to replace existing publication destination {}",
+            "destination_exists: refusing to replace existing publication destination {}; to update a bundle made by an earlier export, add --replace",
             linked_output.display()
         )
     );

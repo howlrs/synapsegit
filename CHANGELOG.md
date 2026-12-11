@@ -16,7 +16,9 @@ milestone.
   folder. On macOS `/tmp` and `/var` are such links, and `mktemp -d` returns a
   folder under `/var`, so AI agents often hit this refusal with no hint of
   what to do. The paths that are refused, and the error code, are unchanged;
-  the resolved path is read only to write the message (#183).
+  the resolved path is read only to write the message (#183). When the output
+  folder already exists, the `destination_exists` message now says that
+  `--replace` updates a bundle made by an earlier export.
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
 ## [1.5.0] - 2026-11-07
