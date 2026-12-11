@@ -310,13 +310,14 @@ Without a good copy, the data cannot be put back. A damaged `refs.sqlite3` is al
 
 `synapse present export` reads the repository's Ref database, `refs.sqlite3`, only while no SynapseGit process has it open. While one does, SQLite keeps `refs.sqlite3-wal` and `refs.sqlite3-shm`, or `refs.sqlite3-journal`, beside it, and export stops with `read_only_source_busy`. These files can hold committed changes that are not yet in `refs.sqlite3`, such as a review's proposal. Never delete them by hand.
 
-1. Stop every SynapseGit process that uses the repository, including `synapse serve` and commands that only read it, and run the export again. Ctrl-C or SIGTERM closes `synapse serve` cleanly: it lets open requests finish for up to 10 seconds, and a second Ctrl-C or SIGTERM stops it without waiting.
+1. Stop every SynapseGit process that uses the repository, including `synapse serve` and commands that only read it, and run the export again. On Linux and macOS, Ctrl-C, closing its terminal, or SIGTERM closes `synapse serve` cleanly. It waits up to 10 seconds for open requests. A second Ctrl-C or SIGTERM ends that wait, but repository work that has already started always finishes first.
 2. If the files are still there while no SynapseGit process uses the repository, check where they came from. Continue only if this repository's own SynapseGit process stopped abruptly: `kill -9`, a crash, or a power loss.
 3. Copy `refs.sqlite3` together with every `refs.sqlite3-*` file to a safe place.
-4. Run `synapse fsck REPO` once. It opens and closes the repository normally, so SQLite moves the committed changes into `refs.sqlite3`, or undoes an unfinished change kept in `refs.sqlite3-journal`, and removes the files. `fsck` never creates a repository: a mistyped path fails with `repository_not_found`.
-5. Run the export again.
+4. Run `synapse fsck <repo>` once. It opens and closes the repository normally, so SQLite moves the committed changes into `refs.sqlite3`, or undoes an unfinished change kept in `refs.sqlite3-journal`, and removes the files. `fsck` never creates a repository: a mistyped path fails with `repository_not_found`.
+5. Check the result. `fsck` must report `issues=0`, and `synapse creator-list <repo>` must list the sessions you expect; a review that was waiting for a decision is listed as incomplete. If either is not so, stop. Put the saved files back exactly as they were, replacing `refs.sqlite3` and the `refs.sqlite3-*` files with the copies from step 3. Then restore a `synapse export` archive into a new repository with `synapse restore`, or ask for help. The `fsck` hint to run `synapse repair` does not apply here.
+6. Run the export again.
 
-If the files came from copying or restoring a repository by hand, for example a `refs.sqlite3-wal` taken from another copy, do not run `fsck`: SQLite would apply that file to this database. Restore a `synapse export` archive into a new repository with `synapse restore` instead, as for a damaged `refs.sqlite3` in [Put a damaged record back](#put-a-damaged-record-back).
+If the files came from copying or restoring a repository by hand, for example a `refs.sqlite3-wal` taken from another copy, do not run `fsck`: SQLite would apply that file to this database without an error and replace its Refs. Restore a `synapse export` archive into a new repository with `synapse restore` instead, as for a damaged `refs.sqlite3` in [Put a damaged record back](#put-a-damaged-record-back).
 
 ## What stays private
 

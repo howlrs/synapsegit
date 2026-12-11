@@ -529,16 +529,13 @@ fn local_token(address: &str) -> String {
         .expect("the project page must carry the local API token")
 }
 
-/// Leave one creator review pending through the same browser API the
-/// project page uses. The server retains a writable Ref database connection
-/// for the review until the process stops, so SQLite keeps its WAL sidecars.
-fn begin_pending_review(server: &LocalServer, repository: &Path) {
-    let address = &server.address;
-    let token = local_token(address);
+/// One creator upload as the project page sends it: three text fields and
+/// three files as `multipart/form-data`. Returns the boundary and body.
+fn creator_upload(session: &str) -> (&'static str, Vec<u8>) {
     let boundary = "synapse-signal-test-boundary";
     let mut body = Vec::new();
     for (name, value) in [
-        ("session", REVIEW_SESSION),
+        ("session", session),
         ("subject_label", "Signal test"),
         ("creator_name", "Signal tester"),
     ] {
@@ -566,17 +563,31 @@ fn begin_pending_review(server: &LocalServer, repository: &Path) {
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-    let (status, response) = http_exchange(
-        address,
-        &format!(
-            "POST /api/v1/projects/demo/creator-sessions HTTP/1.1\r\nHost: {address}\r\n\
-             Origin: http://{address}\r\nx-synapse-local-token: {token}\r\n\
-             Content-Type: multipart/form-data; boundary={boundary}\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        ),
-        &body,
+    (boundary, body)
+}
+
+fn creator_upload_head(address: &str, boundary: &str, length: usize, extra: &str) -> String {
+    let token = local_token(address);
+    format!(
+        "POST /api/v1/projects/demo/creator-sessions HTTP/1.1\r\nHost: {address}\r\n\
+         Origin: http://{address}\r\nx-synapse-local-token: {token}\r\n\
+         Content-Type: multipart/form-data; boundary={boundary}\r\n\
+         Content-Length: {length}\r\n{extra}\r\n"
+    )
+}
+
+/// Leave one creator review pending through the same browser API the
+/// project page uses. The server retains a writable Ref database connection
+/// for the review until the process stops, so SQLite keeps its WAL sidecars.
+fn begin_pending_review(server: &LocalServer, repository: &Path) {
+    let (boundary, body) = creator_upload(REVIEW_SESSION);
+    let head = creator_upload_head(
+        &server.address,
+        boundary,
+        body.len(),
+        "Connection: close\r\n",
     );
+    let (status, response) = http_exchange(&server.address, &head, &body);
     assert_eq!(status, 201, "{response}");
     // Precondition: the retained review holds the database open, the state
     // an abrupt stop leaves behind.
@@ -586,46 +597,43 @@ fn begin_pending_review(server: &LocalServer, repository: &Path) {
     );
 }
 
-/// Start an upload whose body stops arriving, and return its connection once
-/// the upload handler is reading the body (the server sent `100 Continue`).
-fn start_stalled_upload(address: &str) -> TcpStream {
-    let token = local_token(address);
-    let boundary = "synapse-stalled-upload";
+/// Start a creator upload and return once its handler is reading the body:
+/// the server answered `100 Continue` and only the first bytes were sent.
+/// Returns the connection and the bytes not yet sent.
+fn start_upload(address: &str, session: &str) -> (TcpStream, Vec<u8>) {
+    let (boundary, body) = creator_upload(session);
+    let head = creator_upload_head(address, boundary, body.len(), "Expect: 100-continue\r\n");
     let mut stream = connect(address);
-    stream
-        .write_all(
-            format!(
-                "POST /api/v1/projects/demo/creator-sessions HTTP/1.1\r\nHost: {address}\r\n\
-                 Origin: http://{address}\r\nx-synapse-local-token: {token}\r\n\
-                 Content-Type: multipart/form-data; boundary={boundary}\r\n\
-                 Content-Length: 1048576\r\nExpect: 100-continue\r\n\r\n"
-            )
-            .as_bytes(),
-        )
-        .unwrap();
-    let mut interim = [0_u8; 64];
-    let read = stream.read(&mut interim).unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let mut interim = Vec::new();
+    let mut byte = [0_u8; 1];
+    while !interim.ends_with(b"\r\n\r\n") {
+        assert!(
+            interim.len() < 1024,
+            "no interim response: {:?}",
+            String::from_utf8_lossy(&interim)
+        );
+        assert_eq!(
+            stream.read(&mut byte).unwrap(),
+            1,
+            "connection closed early"
+        );
+        interim.push(byte[0]);
+    }
     assert!(
-        interim[..read].starts_with(b"HTTP/1.1 100"),
+        interim.starts_with(b"HTTP/1.1 100"),
         "the upload handler did not start reading the body: {:?}",
-        String::from_utf8_lossy(&interim[..read])
+        String::from_utf8_lossy(&interim)
     );
-    stream
-        .write_all(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"session\"\r\n\
-                 Content-Type: text/plain; charset=utf-8\r\n\r\nstall"
-            )
-            .as_bytes(),
-        )
-        .unwrap();
-    stream
+    let (sent, rest) = body.split_at(64);
+    stream.write_all(sent).unwrap();
+    (stream, rest.to_vec())
 }
 
 /// The Ref database was closed cleanly: no sidecar remains, read-only
-/// publication export works, and the pending review's committed proposal Ref
-/// is in the database.
-fn assert_closed_and_exportable(case: &str, repository: &Path, bundle: &Path) {
+/// publication export works, and the review's committed proposal Ref is in
+/// the database.
+fn assert_closed_and_exportable(case: &str, repository: &Path, session: &str, bundle: &Path) {
     assert_eq!(
         present_sidecars(repository),
         Vec::<&str>::new(),
@@ -651,8 +659,8 @@ fn assert_closed_and_exportable(case: &str, repository: &Path, bundle: &Path) {
     assert!(
         String::from_utf8(refs.stdout)
             .unwrap()
-            .contains(&format!("proposal/creator-agent/{REVIEW_SESSION}\t")),
-        "{case}: the pending proposal Ref was lost"
+            .contains(&format!("proposal/creator-agent/{session}\t")),
+        "{case}: the review's proposal Ref was lost"
     );
 }
 
@@ -662,12 +670,14 @@ fn stop_signals_close_the_ref_database_before_read_only_export() {
     let local = temporary.join("synapse-local");
     symlink(binary(), &local).unwrap();
 
-    // SIGTERM is what `kill`, service managers, and test harnesses send; it
-    // must take the same graceful path as Ctrl-C (SIGINT), for the canonical
-    // command and the compatibility alias alike.
+    // SIGTERM is what `kill`, service managers, and test harnesses send, and
+    // SIGHUP is what a closing terminal sends; both must take the same
+    // graceful path as Ctrl-C (SIGINT), for the canonical command and the
+    // compatibility alias alike.
     for (case, program, prefix, signal) in [
         ("serve-int", binary(), Some("serve"), "-INT"),
         ("serve-term", binary(), Some("serve"), "-TERM"),
+        ("serve-hup", binary(), Some("serve"), "-HUP"),
         ("alias-term", local.clone(), None, "-TERM"),
     ] {
         let repository = temporary.join(format!("{case}-repository"));
@@ -682,8 +692,48 @@ fn stop_signals_close_the_ref_database_before_read_only_export() {
             "{case}: stop was not graceful: {status}\n{}",
             server.stderr()
         );
-        assert_closed_and_exportable(case, &repository, &temporary.join(format!("{case}-bundle")));
+        assert_closed_and_exportable(
+            case,
+            &repository,
+            REVIEW_SESSION,
+            &temporary.join(format!("{case}-bundle")),
+        );
     }
+}
+
+#[test]
+fn an_upload_in_progress_finishes_after_a_stop_request() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.join("repository");
+    Repository::open(&repository).unwrap();
+    let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+    let (mut upload, rest) = start_upload(&server.address, "late-upload");
+
+    server.signal("-TERM");
+    server.wait_until_not_accepting();
+    upload.write_all(&rest).unwrap();
+    let mut response = Vec::new();
+    upload.read_to_end(&mut response).unwrap();
+    let response = String::from_utf8_lossy(&response);
+    assert!(response.starts_with("HTTP/1.1 201"), "{response}");
+    // The open request finished, so the stop does not wait out the drain.
+    let status = server.wait_for_exit(Duration::from_secs(8));
+    let stderr = server.stderr();
+    assert!(
+        status.success(),
+        "stop was not graceful: {status}\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Stopping: waiting up to 10 seconds for open requests."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("did not finish"), "{stderr}");
+    assert_closed_and_exportable(
+        "late-upload",
+        &repository,
+        "late-upload",
+        &temporary.join("bundle"),
+    );
 }
 
 #[test]
@@ -693,7 +743,7 @@ fn a_stalled_upload_delays_a_stop_only_for_the_bounded_drain() {
     Repository::open(&repository).unwrap();
     let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
     begin_pending_review(&server, &repository);
-    let stalled = start_stalled_upload(&server.address);
+    let stalled = start_upload(&server.address, "stalled-upload");
 
     server.signal("-TERM");
     // The drain is 10 seconds; the rest is slack for a loaded machine.
@@ -708,34 +758,52 @@ fn a_stalled_upload_delays_a_stop_only_for_the_bounded_drain() {
         stderr.contains("Open requests did not finish within 10 seconds"),
         "{stderr}"
     );
-    assert_closed_and_exportable("drain", &repository, &temporary.join("bundle"));
+    assert_closed_and_exportable(
+        "drain",
+        &repository,
+        REVIEW_SESSION,
+        &temporary.join("bundle"),
+    );
 }
 
 #[test]
 fn a_second_stop_signal_closes_stalled_requests_at_once() {
     let temporary = TempDirectory::new();
-    let repository = temporary.join("repository");
-    Repository::open(&repository).unwrap();
-    let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
-    begin_pending_review(&server, &repository);
-    let stalled = start_stalled_upload(&server.address);
+    for (case, first, second) in [
+        ("term-int", "-TERM", "-INT"),
+        ("term-term", "-TERM", "-TERM"),
+        ("hup-hup", "-HUP", "-HUP"),
+    ] {
+        let repository = temporary.join(format!("{case}-repository"));
+        Repository::open(&repository).unwrap();
+        let mut server = LocalServer::start(&binary(), Some("serve"), &repository);
+        begin_pending_review(&server, &repository);
+        let stalled = start_upload(&server.address, "stalled-upload");
 
-    server.signal("-TERM");
-    server.wait_until_not_accepting();
-    server.signal("-INT");
-    // Well under the 10 second drain that the first signal started.
-    let status = server.wait_for_exit(Duration::from_secs(5));
-    drop(stalled);
-    let stderr = server.stderr();
-    assert!(
-        status.success(),
-        "stop was not graceful: {status}\n{stderr}"
-    );
-    assert!(
-        stderr.contains("Stopping without waiting for open requests."),
-        "{stderr}"
-    );
-    assert_closed_and_exportable("second-signal", &repository, &temporary.join("bundle"));
+        server.signal(first);
+        // The closed listener shows the first signal was taken, so the second
+        // one is a separate request rather than a duplicate delivery.
+        server.wait_until_not_accepting();
+        server.signal(second);
+        // Well under the 10 second drain that the first signal started.
+        let status = server.wait_for_exit(Duration::from_secs(5));
+        drop(stalled);
+        let stderr = server.stderr();
+        assert!(
+            status.success(),
+            "{case}: stop was not graceful: {status}\n{stderr}"
+        );
+        assert!(
+            stderr.contains("Stopping without waiting for open requests."),
+            "{case}: {stderr}"
+        );
+        assert_closed_and_exportable(
+            case,
+            &repository,
+            REVIEW_SESSION,
+            &temporary.join(format!("{case}-bundle")),
+        );
+    }
 }
 
 /// The documented recovery after an abrupt stop that no handler can catch.
@@ -775,5 +843,10 @@ fn fsck_recovers_a_repository_left_by_a_killed_server() {
         String::from_utf8_lossy(&fsck.stderr)
     );
     assert!(String::from_utf8(fsck.stdout).unwrap().contains("issues=0"));
-    assert_closed_and_exportable("fsck-recovery", &repository, &temporary.join("bundle"));
+    assert_closed_and_exportable(
+        "fsck-recovery",
+        &repository,
+        REVIEW_SESSION,
+        &temporary.join("bundle"),
+    );
 }

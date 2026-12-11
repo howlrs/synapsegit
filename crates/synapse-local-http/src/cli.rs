@@ -146,22 +146,41 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
     eprintln!("SynapseGit Local is available at {}", application.origin());
     eprintln!("Press Ctrl-C to stop. No network sharing is enabled.");
 
-    serve_until_stopped(listener, application.into_router(), &mut stop).await
+    let blocking = application.blocking_gates();
+    serve_until_stopped(listener, application.into_router(), &mut stop).await?;
+    // Admit no new repository work. Work that already started cannot be
+    // interrupted safely, and the runtime waits for it when it is dropped.
+    blocking.close();
+    if blocking.in_use() {
+        notice(format_args!(
+            "Waiting for repository work in progress to finish."
+        ));
+    }
+    Ok(())
 }
 
 /// How long a stop request lets open requests finish before closing them.
 const SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
 
+/// Write one line to stderr, ignoring failure: after a terminal closes
+/// (SIGHUP), writes to it fail, and `eprintln!` would panic mid-shutdown.
+fn notice(message: std::fmt::Arguments<'_>) {
+    let _ = writeln!(io::stderr().lock(), "{message}");
+}
+
 /// Serve until the first stop request, then stop accepting connections and
 /// let open requests finish for at most [`SHUTDOWN_DRAIN`]. A second stop
 /// request ends that wait at once.
 ///
-/// Either way this returns normally. Dropping the server and then the Tokio
-/// runtime drops the application and its retained creator reviews, which
-/// closes their SQLite connections so SQLite checkpoints and removes the WAL.
-/// Runtime shutdown cancels connection tasks, but it waits for repository
-/// work that is already running on the blocking pool, so a write in progress
-/// still completes; blocking work that has not started is not run.
+/// Either way this returns normally, and dropping the server and then the
+/// Tokio runtime drops the application and its retained creator reviews,
+/// which closes their SQLite connections so SQLite checkpoints and removes
+/// the WAL. Runtime shutdown drops the connection tasks. Repository work runs
+/// on the blocking pool through `spawn_blocking`: in Tokio 1.54,
+/// `BlockingPool::drop` calls `shutdown(None)`, which waits without a timeout
+/// for blocking tasks that have started, while queued ones, which are
+/// non-mandatory, are shut down without running. So a write in progress
+/// always completes, and work that has not started never does.
 async fn serve_until_stopped(
     listener: tokio::net::TcpListener,
     router: axum::Router,
@@ -181,23 +200,26 @@ async fn serve_until_stopped(
         () = stop.recv() => {}
     }
     let _ = begin_drain.send(());
+    notice(format_args!(
+        "Stopping: waiting up to {} seconds for open requests. Press Ctrl-C again to stop waiting.",
+        SHUTDOWN_DRAIN.as_secs()
+    ));
     tokio::select! {
         finished = &mut server => finished.map_err(unexpected)?,
-        () = tokio::time::sleep(SHUTDOWN_DRAIN) => eprintln!(
+        () = tokio::time::sleep(SHUTDOWN_DRAIN) => notice(format_args!(
             "Open requests did not finish within {} seconds; stopping without them.",
             SHUTDOWN_DRAIN.as_secs()
-        ),
-        () = stop.recv() => {
-            eprintln!("Stopping without waiting for open requests.");
-        }
+        )),
+        () = stop.recv() => notice(format_args!("Stopping without waiting for open requests.")),
     }
     Ok(())
 }
 
 /// Stop requests: Ctrl-C (SIGINT) and, on Unix, SIGTERM, which `kill`,
-/// service managers, and test harnesses send.
+/// service managers, and test harnesses send, and SIGHUP, which a closing
+/// terminal window sends.
 ///
-/// Without a SIGTERM handler the default action ends the process before a
+/// Without these handlers the default action ends the process before a
 /// retained creator review closes its writable SQLite connection, leaving
 /// `refs.sqlite3-wal`/`-shm` beside the repository and making read-only
 /// publication export fail as busy. The handlers stay installed for the whole
@@ -206,6 +228,7 @@ async fn serve_until_stopped(
 struct StopSignals {
     interrupt: tokio::signal::unix::Signal,
     terminate: tokio::signal::unix::Signal,
+    hangup: tokio::signal::unix::Signal,
 }
 
 #[cfg(unix)]
@@ -216,6 +239,7 @@ impl StopSignals {
         Ok(Self {
             interrupt: signal(SignalKind::interrupt())?,
             terminate: signal(SignalKind::terminate())?,
+            hangup: signal(SignalKind::hangup())?,
         })
     }
 
@@ -225,6 +249,7 @@ impl StopSignals {
         tokio::select! {
             _ = self.interrupt.recv() => {}
             _ = self.terminate.recv() => {}
+            _ = self.hangup.recv() => {}
         }
     }
 }

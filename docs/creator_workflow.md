@@ -196,13 +196,14 @@ completeな派生セッションを含む全件exportも失敗し、bundle出力
 
 `synapse present export`は、repositoryのRef database（`refs.sqlite3`）をどのSynapseGit processも開いていないときだけ読みます。開いている間、SQLiteはその隣に`refs.sqlite3-wal`と`refs.sqlite3-shm`、または`refs.sqlite3-journal`を置き、exportは`read_only_source_busy`で止まります。これらのファイルには、レビュー中の提案など、まだ`refs.sqlite3`へ入っていないcommit済みの変更が含まれることがあります。手で削除しないでください。
 
-1. `synapse serve`や読むだけのコマンドも含め、repositoryを使うSynapseGit processをすべて止めてから、exportをやり直す。`synapse serve`はCtrl-CでもSIGTERMでも正常に閉じる。処理中のリクエストを最大10秒待ち、2回目のCtrl-CかSIGTERMでは待たずに止まる。
-2. SynapseGit processがどれもrepositoryを使っていないのにファイルが残っていたら、由来を確かめる。続けてよいのは、このrepository自身のSynapseGit processが`kill -9`、クラッシュ、停電などで突然止まった場合だけ。
+1. `synapse serve`や読むだけのコマンドも含め、repositoryを使うSynapseGit processをすべて止めてから、exportをやり直す。LinuxとmacOSでは、Ctrl-C、ターミナルを閉じること、SIGTERMのどれでも`synapse serve`は正常に閉じる。処理中のリクエストは最大10秒待つ。2回目のCtrl-CかSIGTERMでその待ちは終わるが、すでに始まったrepositoryの処理は必ず最後まで終える。
+2. SynapseGit processがどれもrepositoryを使っていないのにファイルが残っていたら、由来を確かめる。続けてよいのは、このrepository自身のSynapseGit processが`kill -9`、クラッシュ、停電で突然止まった場合だけ。
 3. `refs.sqlite3`と、すべての`refs.sqlite3-*`ファイルを一緒に安全な場所へコピーする。
-4. `synapse fsck REPO`を一度実行する。repositoryを通常どおり開いて閉じるので、SQLiteがcommit済みの変更を`refs.sqlite3`へ移すか、`refs.sqlite3-journal`に残った未完了の変更を取り消して、ファイルを削除する。`fsck`はrepositoryを作らないので、pathを打ち間違えても`repository_not_found`で止まる。
-5. exportをやり直す。
+4. `synapse fsck <repo>`を一度実行する。repositoryを通常どおり開いて閉じるので、SQLiteがcommit済みの変更を`refs.sqlite3`へ移すか、`refs.sqlite3-journal`に残った未完了の変更を取り消して、ファイルを削除する。`fsck`はrepositoryを作らないので、pathを打ち間違えても`repository_not_found`で止まる。
+5. 結果を確かめる。`fsck`が`issues=0`を報告し、`synapse creator-list <repo>`が期待どおりのセッションを表示すること。判断待ちだったレビューは未完了（incomplete）として表示される。どちらかが違えば、そこで止める。手順3のコピーで`refs.sqlite3`と`refs.sqlite3-*`ファイルを置き換えて、元のとおりに戻す。そのうえで`synapse export`のarchiveから新しいrepositoryへ`synapse restore`で復元するか、助けを求める。この場合、`fsck`が示す`synapse repair`のヒントは当てはまらない。
+6. exportをやり直す。
 
-手作業でrepositoryをコピー・復元したときのファイル（別のコピーから持ってきた`refs.sqlite3-wal`など）なら、`fsck`を実行しないでください。SQLiteがそのファイルをこのdatabaseへ適用してしまいます。代わりに、[記録が壊れたときに元へ戻す](#記録が壊れたときに元へ戻す)の壊れた`refs.sqlite3`と同じく、`synapse export`のarchiveから新しいrepositoryへ`synapse restore`します。
+手作業でrepositoryをコピー・復元したときのファイル（別のコピーから持ってきた`refs.sqlite3-wal`など）なら、`fsck`を実行しないでください。SQLiteはそのファイルをエラーなしにこのdatabaseへ適用し、Refを置き換えてしまいます。代わりに、[記録が壊れたときに元へ戻す](#記録が壊れたときに元へ戻す)の壊れた`refs.sqlite3`と同じく、`synapse export`のarchiveから新しいrepositoryへ`synapse restore`します。
 
 ## 保存契約と関連資料
 

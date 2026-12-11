@@ -110,12 +110,14 @@ source repositoryを作成せず、CAS、Refs、reflogへ書き込まずにbundl
 取得せず、source pathをSQLiteへ渡さない。main fileをprivate temporary fileへcopyしながらSHA-256を計算し、
 copy後にsourceを再読して計算したSHA-256との一致を確認して、temporary copyだけをSQLiteでopenする。
 `refs.sqlite3-wal`／`refs.sqlite3-shm`／`refs.sqlite3-journal`の存在、またはcopy中のsource変更によるdigest不一致は
-`read_only_source_busy`でfail closedし、512 MiB超過は拒否する。`synapse serve`はCtrl-CでもSIGTERMでも
-repositoryを閉じてから終了するため、sidecarは残らない（処理中のrequestは最大10秒待ち、2回目のsignalでは
-待たない）。sidecarはcommit済みのRef更新を含むことがあるため、手で削除しない。このrepository自身のprocessが
-SIGKILL、crash、停電で止まって残った場合だけ、`refs.sqlite3`とすべての`refs.sqlite3-*`を先に安全な場所へ
-コピーしてから`synapse fsck <repo>`を一度実行する。`fsck`はrepositoryを作成しない。手作業のコピーや復元で
-残ったsidecarなら実行せず、archiveから`synapse restore`する。手順は
+`read_only_source_busy`でfail closedし、512 MiB超過は拒否する。LinuxとmacOSでは、`synapse serve`は
+Ctrl-C、ターミナルを閉じたとき（SIGHUP）、SIGTERMのいずれでもrepositoryを閉じてから終了するため、sidecarは
+残らない。処理中のrequestは最大10秒待つ。2回目のsignalでrequestの待ちは終わるが、すでに始まったrepositoryの
+処理は必ず最後まで終える。sidecarはcommit済みのRef更新を含むことがあるため、手で削除しない。このrepository
+自身のprocessがSIGKILL、crash、停電で止まって残った場合だけ、`refs.sqlite3`とすべての`refs.sqlite3-*`を
+先に安全な場所へコピーしてから`synapse fsck <repo>`を一度実行し、`issues=0`と`synapse creator-list <repo>`の
+session一覧を確かめる。`fsck`はrepositoryを作成しない。手作業のコピーや復元で残ったsidecarなら実行せず、
+archiveから`synapse restore`する。結果が違う場合の戻し方を含む手順は
 [Creator操作ガイド](./creator_workflow.md#exportがrepositoryを使用中と報告したとき)を参照する。SQLiteがread用sidecarを
 必要とする場合もtemporary copyの隣だけに作り、source repositoryには作らない。destinationはsource
 repository自身またはその子directoryにできず、parentは既存のreal directory、destination自身は不存在で

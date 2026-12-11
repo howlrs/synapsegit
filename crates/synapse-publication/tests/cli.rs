@@ -445,15 +445,14 @@ fn busy_source_error_is_stable_and_does_not_echo_the_local_repository_path() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.starts_with("read_only_source_busy:"), "{stderr}");
     assert!(!stderr.contains(repository.to_str().unwrap()), "{stderr}");
-    // The message names a recovery that keeps the sidecars: they can hold
-    // committed changes, so they are copied first and never deleted, and a
-    // normal open applies them only when they belong to this database.
+    // The message keeps the sidecars, which can hold committed changes: it
+    // says to stop every process, never delete them, copy them first, and
+    // follow the guide that says when opening the repository is safe.
     for step in [
-        "do not delete it by hand",
+        "stop every SynapseGit process",
+        "do not delete it",
         "copy refs.sqlite3 and every refs.sqlite3-* file",
-        "synapse fsck <repo>",
-        "restore an export archive",
-        "docs/creator_workflow.en.md",
+        "\"If export says the repository is busy\"",
     ] {
         assert!(stderr.contains(step), "missing {step:?}: {stderr}");
     }

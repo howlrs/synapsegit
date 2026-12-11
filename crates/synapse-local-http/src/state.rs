@@ -47,6 +47,20 @@ impl BlockingGates {
         }
     }
 
+    /// Stop admitting repository work: callers still waiting for a permit,
+    /// and later ones, fail instead of starting. Work that already holds a
+    /// permit is unaffected.
+    pub(crate) fn close(&self) {
+        self.overall.close();
+    }
+
+    /// Whether repository work holds a permit. The only acquisition site
+    /// moves the permit into its `spawn_blocking` closure without awaiting,
+    /// so this is true exactly while such a closure has not returned.
+    pub(crate) fn in_use(&self) -> bool {
+        self.overall.available_permits() < MAX_BLOCKING_OPERATIONS
+    }
+
     pub(crate) async fn acquire(
         &self,
         project_key: Option<&str>,
