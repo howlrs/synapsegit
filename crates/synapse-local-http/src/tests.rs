@@ -4106,3 +4106,53 @@ async fn candidate_cards_show_only_recorded_decisions_and_missing_references_deg
     assert_eq!(status, StatusCode::OK);
     assert!(!html.contains("data-candidates-link"));
 }
+
+#[tokio::test]
+async fn dashboard_rows_awaiting_review_show_no_unavailable_decision_or_time() {
+    let (_directory, app, _fixture) = test_app_with_creator("Demo project");
+    let boundary = "dashboard-awaiting";
+    let begin = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/creator-sessions",
+            format!("multipart/form-data; boundary={boundary}"),
+            Body::from(valid_creator_multipart(boundary)),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(begin.status(), StatusCode::CREATED);
+
+    for (cookie, unavailable, adopt) in [
+        (None, "取得できません", "採用"),
+        (Some("synapse_local_lang=en"), "Unavailable", "adopt"),
+    ] {
+        let (status, html) = page_html(&app, "/projects/demo", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        let row = |session: &str| {
+            html.split("<tr data-creator-session-row")
+                .skip(1)
+                .map(|row| &row[..row.find("</tr>").unwrap()])
+                .find(|row| row.contains(&format!("/creator-sessions/{session}\"")))
+                .unwrap()
+                .to_owned()
+        };
+        // The waiting review shows its state alone and "—" for the time; the
+        // filter attributes stay usable (state "pending", no disposition).
+        let awaiting = row("web-review");
+        assert!(
+            awaiting.starts_with(" data-state=\"pending\" data-disposition=\"\""),
+            "{awaiting}"
+        );
+        assert!(awaiting.contains("</span></td>"), "{awaiting}");
+        assert!(awaiting.contains("<td>—</td>"), "{awaiting}");
+        assert!(!awaiting.contains(unavailable), "{awaiting}");
+        // A recorded decision and time are still shown.
+        let complete = row("render-session");
+        assert!(complete.contains("data-disposition=\"adopt\""));
+        assert!(
+            complete.contains(&format!("</span> {adopt}</td>")),
+            "{complete}"
+        );
+        assert!(complete.contains("data-local-time"));
+    }
+}

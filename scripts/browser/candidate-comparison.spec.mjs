@@ -109,6 +109,17 @@ test("candidates sharing Original and Current are compared side by side and each
   await waitForCreatorUploadReady(page);
   await page.getByRole("button", { name: "参照画像を引き継いで提案を作成", exact: true }).click();
   await page.waitForURL("**/creator-sessions/candidate-d");
+  // The session list shows the waiting review's state alone, with no
+  // "unavailable" decision or time, and the state filter still finds it.
+  await page.goto(`${app.origin}/projects/reviews`);
+  const waitingRow = page.locator("[data-creator-session-row]").filter({ has: page.getByRole("link", { name: "candidate-d", exact: true }) });
+  await expect(waitingRow).toHaveAttribute("data-state", "pending");
+  await expect(waitingRow.locator("td").nth(0)).toHaveText("レビュー待ち");
+  await expect(waitingRow.locator("td").nth(1)).toHaveText("—");
+  await expect(waitingRow).not.toContainText("取得できません");
+  await page.getByLabel("状態・判断で絞り込む").selectOption("pending");
+  await expect(page.locator("[data-creator-session-row]:visible")).toHaveCount(1);
+  await page.goto(`${app.origin}/projects/reviews/creator-sessions/candidate-d`);
   await compareLink(page, 4).click();
   await page.waitForURL("**/creator-sessions/candidate-d/candidates");
   await expect(cards(page)).toHaveCount(4);

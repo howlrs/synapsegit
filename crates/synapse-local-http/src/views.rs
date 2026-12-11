@@ -598,8 +598,11 @@ pub(crate) struct SessionSummaryView {
 
 impl SessionSummaryView {
     /// Present one unverified overview row. Unreadable values are shown as
-    /// unavailable rather than guessed.
+    /// unavailable rather than guessed. A review still waiting in this process
+    /// has no decision and no recorded time yet, so those cells stay empty
+    /// ("—" for the time) instead of reading like a failed read.
     pub(crate) fn new(m: &Messages, session: CreatorSessionSummary) -> Self {
+        let awaiting = session.state == CreatorSessionState::PendingReview;
         Self {
             creator_name: session
                 .creator_name
@@ -617,17 +620,21 @@ impl SessionSummaryView {
             subject_label: session
                 .subject_label
                 .unwrap_or_else(|| m.project.unavailable_value.into()),
-            disposition: session
-                .disposition
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            recorded_at: session.recorded_at.as_deref().map_or_else(
-                || TimeView::text(m.project.unavailable_value),
-                TimeView::from_recorded,
-            ),
-            recorded_time_basis: session
-                .recorded_time_basis
-                .as_deref()
-                .map_or_else(|| "—".into(), |basis| m.summary_basis_label(basis)),
+            disposition: match session.disposition {
+                Some(disposition) => disposition,
+                None if awaiting => String::new(),
+                None => m.project.unavailable_value.into(),
+            },
+            recorded_at: match session.recorded_at.as_deref() {
+                Some(recorded_at) => TimeView::from_recorded(recorded_at),
+                None if awaiting => TimeView::text("—"),
+                None => TimeView::text(m.project.unavailable_value),
+            },
+            recorded_time_basis: match session.recorded_time_basis.as_deref() {
+                Some(basis) => m.summary_basis_label(basis),
+                None if awaiting => String::new(),
+                None => "—".into(),
+            },
             source_session: session.source_session.unwrap_or_else(|| "—".into()),
         }
     }

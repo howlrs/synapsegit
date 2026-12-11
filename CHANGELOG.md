@@ -26,6 +26,13 @@ milestone.
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
 
+### Fixed
+
+- On the session list, a session awaiting review showed "Unavailable" for its
+  decision and recorded time, which read like a failed read. It has neither
+  yet, so the row now shows its state alone and "—" for the time.
+  "Unavailable" still marks a value that should exist but cannot be read.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added
