@@ -246,7 +246,7 @@ synapse restore <archive-dir> <repo>
 synapse creator-run <repo> <session> <original> <current> <ai-output> --subject <label> --creator <name> --decision <adopt|reject|defer> [--rationale <text>]
 synapse creator-report <repo> <session> [--format text|json]
 
-synapse serve [--project KEY=PATH] [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT]
+synapse serve [--project KEY=PATH] [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]
 synapse present export <repo> <output-dir> [--session <id>] [--presentation <presentation.toml>] [--public] [--target <synapse|github> | --synapse | --github]
 synapse present preview <bundle-dir>
 ```

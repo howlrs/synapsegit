@@ -7,6 +7,23 @@ milestone.
 
 ## [Unreleased]
 
+### Added
+
+- `synapse serve --open` and `synapse-local --open` open the default browser at
+  the printed `http://127.0.0.1:…` address once the server is ready, so you no
+  longer copy it into a browser yourself. They use `open` on macOS and
+  `xdg-open` on Linux and pass only that address, never the browser session
+  token. If no browser can be opened, the server keeps running and prints the
+  address to open yourself.
+- Starting `synapse serve` or `synapse-local` without a project now explains
+  what to do next instead of printing only
+  `at least one --project key=path registration is required`: what the app is
+  for, that an empty folder becomes a new project, an example command, how to
+  show another name with `--label`, and where to find all options. The exit
+  status stays 1, so scripts and AI agents can still tell that no server
+  started. Projects are not saved between starts yet; each start still needs
+  its `--project` options.
+
 ### Changed
 
 - Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.

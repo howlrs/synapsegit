@@ -58,7 +58,7 @@ synapse init "$HOME/SynapseGit/demo"
 synapse serve --project "demo=$HOME/SynapseGit/demo"
 ```
 
-表示されたURLを開き、プロジェクトの「取り込む」で3枚を選びます。コマンドだけで判断とレポートの確認まで進める手順もあります。[15分 壁画チュートリアル](./docs/tutorial/README.ja.md)
+表示されたURLを開き、プロジェクトの「取り込む」で3枚を選びます。v1.5.0より新しいbuildでは、`synapse serve`に`--open`を付けると、このURLが既定のブラウザで開きます。コマンドだけで判断とレポートの確認まで進める手順もあります。[15分 壁画チュートリアル](./docs/tutorial/README.ja.md)
 
 ## 実際の作品ではどう使う？
 

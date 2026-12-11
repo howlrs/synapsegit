@@ -47,6 +47,7 @@ invocation、remote publish、durable identity／ACL、multi-process linearizabi
 - complete Creator sessionの**非公開の記録を保存（JSON）**。操作時に既存の認証付きsession detailを改めて検証して取得し、`{"state":"complete","report":{...}}`を非公開JSONとして保存する。pending／incompleteには表示せず、再取得した記録の検証に失敗した場合は保存しない。理由、`generation_note`、annotation／pin、internal ID、source lineageを含み得るため、public bundleやrepository backupとは別であり、CLI JSON documentと交換可能ではない
 - `creator-run --generation-note-file`によるprivate・user-declared生成メモの記録。通常archive／local reportには残るが、public bundleへは出力しない
 - project、session、evidence、画像を読むloopback-only localhost UI
+- v1.5.0より新しいbuildの`synapse serve`／`synapse-local`は、`--open`で表示したloopback originを既定のブラウザ（macOS `open`、Linux `xdg-open`）で開き、開けない場合はURLを示してserveを続ける。`--project`なしの起動では次の操作を案内し、exit code 1は維持する。project登録の保存は未実装
 - header選択式の日本語・英語localhost UI。選択はbrowser cookieに保持し、対応する`Accept-Language`、日本語の順で解決する。利用者入力・保存済みtext、API identifier、error codeは翻訳しない
 - pending／complete sessionで、表示可能な2画像の選択、全体表示／100%／200%拡大、同寸法画像の重ね表示と0〜100%の不透明度、keyboard操作、狭い画面の縦配置を提供するread-only比較ビュー（位置合わせ・差分解析は行わない）
 - プロジェクト画面では未検証のbounded（最大200件）セッション概要をレビュー待ち優先・最近のRef更新順で表示し、状態／判断で絞り込める。概要にはSubject、Creator、判断、ordering time／time basis、派生元を含み、理由本文は表示しない

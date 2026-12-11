@@ -24,6 +24,7 @@ pub async fn run_cli_as(
         Ok(()) => ExitCode::SUCCESS,
         Err(RunError::Help) => print_help(help_program, error_program),
         Err(RunError::Version) => print_version(version_program, error_program),
+        Err(RunError::NoProject) => print_start_guidance(help_program, error_program),
         Err(RunError::Failure(error)) => {
             eprintln!("{error_program}: {error}");
             ExitCode::from(1)
@@ -44,6 +45,7 @@ pub fn immediate_exit(
         Ok(_) => None,
         Err(RunError::Help) => Some(print_help(help_program, error_program)),
         Err(RunError::Version) => Some(print_version(version_program, error_program)),
+        Err(RunError::NoProject) => Some(print_start_guidance(help_program, error_program)),
         Err(RunError::Failure(error)) => {
             eprintln!("{error_program}: {error}");
             Some(ExitCode::from(1))
@@ -134,6 +136,9 @@ async fn run(args: Vec<String>) -> Result<(), RunError> {
         .map_err(|error| RunError::failure(error.to_string()))?;
     eprintln!("SynapseGit Local is available at {}", application.origin());
     eprintln!("Press Ctrl-C to stop. No network sharing is enabled.");
+    if cli.open {
+        open_browser(application.origin());
+    }
 
     axum::serve(listener, application.into_router())
         .with_graceful_shutdown(shutdown_signal())
@@ -146,9 +151,74 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// Ask the platform's opener to show `origin` in the default browser.
+///
+/// `origin` is the loopback origin the server has just printed. It carries no
+/// token and no user input, and it is the opener's only argument. The opener
+/// is started directly, without a shell, with null standard streams and in its
+/// own process group, so Ctrl-C in the terminal stops the server without also
+/// interrupting a browser that the opener runs in the foreground.
+///
+/// Nothing here blocks the server. A dedicated thread starts the opener and
+/// waits for it: that reaps the child, so a finished opener never stays a
+/// zombie for the life of the server, and lets a nonzero exit be reported.
+/// The opener may wait for a browser it started, so it is not waited for on
+/// the async path. If the opener is missing or fails, one line asks the person
+/// to open the address themselves, and the server keeps running.
+fn open_browser(origin: &str) {
+    let opened = origin.to_owned();
+    let started = std::thread::Builder::new()
+        .name("browser-opener".to_owned())
+        .spawn(move || {
+            if !run_browser_opener(&opened) {
+                report_browser_not_opened(&opened);
+            }
+        });
+    if started.is_err() {
+        report_browser_not_opened(origin);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_browser_opener(origin: &str) -> bool {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
+    #[cfg(target_os = "linux")]
+    const OPENER: &str = "xdg-open";
+    #[cfg(target_os = "macos")]
+    const OPENER: &str = "open";
+
+    Command::new(OPENER)
+        .arg(origin)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .and_then(|mut opener| opener.wait())
+        .is_ok_and(|status| status.success())
+}
+
+/// Release binaries exist only for Linux and macOS; elsewhere there is no
+/// known opener, so the person is asked to open the address.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn run_browser_opener(_origin: &str) -> bool {
+    false
+}
+
+fn report_browser_not_opened(origin: &str) {
+    // Written without `eprintln!`, which panics when stderr is closed.
+    let _ = writeln!(
+        io::stderr().lock(),
+        "Could not open a browser; open {origin} yourself."
+    );
+}
+
 #[derive(Debug, Eq, PartialEq)]
 struct Cli {
     port: u16,
+    open: bool,
     projects: Vec<(String, PathBuf)>,
     labels: BTreeMap<String, String>,
     archive_root: Option<PathBuf>,
@@ -158,6 +228,7 @@ struct Cli {
 fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Cli, RunError> {
     let mut arguments = arguments.into_iter();
     let mut port = DEFAULT_PORT;
+    let mut open = false;
     let mut projects = Vec::new();
     let mut labels = BTreeMap::new();
     let mut archive_root = None;
@@ -173,6 +244,12 @@ fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Cli, RunErr
                 port = value
                     .parse()
                     .map_err(|_| RunError::failure("--port must be between 0 and 65535"))?;
+            }
+            "--open" => {
+                if open {
+                    return Err(RunError::failure("--open may only be given once"));
+                }
+                open = true;
             }
             "--project" => {
                 let value = arguments
@@ -221,6 +298,13 @@ fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Cli, RunErr
         }
     }
     if projects.is_empty() {
+        // With nothing that names a project, the person most likely does not
+        // know what to type yet: explain it. A --label or --import-root
+        // without its --project is a mistake in a command, so keep the
+        // short error for it.
+        if labels.is_empty() && import_roots.is_empty() {
+            return Err(RunError::NoProject);
+        }
         return Err(RunError::failure(
             "at least one --project key=path registration is required",
         ));
@@ -241,6 +325,7 @@ fn parse_args(arguments: impl IntoIterator<Item = String>) -> Result<Cli, RunErr
     }
     Ok(Cli {
         port,
+        open,
         projects,
         labels,
         archive_root,
@@ -262,6 +347,9 @@ fn split_assignment<'a>(value: &'a str, message: &str) -> Result<(&'a str, &'a s
 enum RunError {
     Help,
     Version,
+    /// No project was named at all; print what to do next instead of a
+    /// one-line error.
+    NoProject,
     Failure(Box<dyn Error + Send + Sync>),
 }
 
@@ -274,9 +362,40 @@ impl RunError {
 fn print_help(program: &str, error_program: &str) -> ExitCode {
     write_stdout_line(
         format_args!(
-            "SynapseGit Local\n\nUsage:\n  {program} --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT]\n\nThe server always binds to 127.0.0.1. --project and --import-root may be repeated.\n--import-root enables manifest-last inbox candidates for exactly that project; paths must already exist, be directories, and not overlap repositories, archive root, or another import root."
+            "SynapseGit Local\n\nUsage:\n  {program} --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]\n\nThe server always binds to 127.0.0.1. --project and --import-root may be repeated.\nA --project PATH must be an existing directory: an empty one becomes a new project, and any other must already be a SynapseGit repository.\n--open opens the printed address in the default browser (open on macOS, xdg-open on Linux); if that fails, the server keeps running and prints the address to open yourself.\n--import-root enables manifest-last inbox candidates for exactly that project; paths must already exist, be directories, and not overlap repositories, archive root, or another import root."
         ),
         error_program,
+    )
+}
+
+/// Explain what to do next when no project was named. Exit status stays 1, so
+/// scripts and AI agents still see that no server started. No path is
+/// printed: the example keeps `$HOME` unexpanded.
+fn print_start_guidance(program: &str, error_program: &str) -> ExitCode {
+    // Written without `eprintln!`, which panics when stderr is closed.
+    let _ = io::stderr()
+        .lock()
+        .write_all(start_guidance(program, error_program).as_bytes());
+    ExitCode::from(1)
+}
+
+fn start_guidance(program: &str, error_program: &str) -> String {
+    format!(
+        "{error_program}: no --project folder was given, so the server did not start.
+
+SynapseGit Local shows your projects in a browser on this computer only.
+Give it at least one project folder. The folder must already exist: an empty
+folder becomes a new project, and a folder that is not empty must already be
+a SynapseGit project. For example:
+
+  mkdir -p \"$HOME/SynapseGit/demo\"
+  {program} --project \"demo=$HOME/SynapseGit/demo\" --open
+
+\"demo\" is the project's short name: lowercase letters, digits and hyphens,
+starting with a letter. Add --label \"demo=My mural\" to show another name.
+--open opens the address in your browser. Press Ctrl-C to stop the server.
+For all options, run: {program} --help
+"
     )
 }
 
@@ -323,9 +442,27 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(cli.port, 0);
+        assert!(!cli.open);
         assert_eq!(cli.projects, [("demo".into(), PathBuf::from("/tmp/demo"))]);
         assert_eq!(cli.labels.get("demo").unwrap(), "Demo project");
         assert_eq!(cli.archive_root, None);
+    }
+
+    #[test]
+    fn cli_accepts_open_once_and_only_as_a_bare_flag() {
+        let cli = parse_args(strings(&["--open", "--project", "demo=/tmp/demo"])).unwrap();
+        assert!(cli.open);
+
+        for arguments in [
+            &["--project", "demo=/tmp/demo", "--open", "--open"][..],
+            &["--project", "demo=/tmp/demo", "--open=yes"],
+            &["--project", "demo=/tmp/demo", "--open", "yes"],
+        ] {
+            assert!(
+                matches!(parse_args(strings(arguments)), Err(RunError::Failure(_))),
+                "{arguments:?}"
+            );
+        }
     }
 
     #[test]
@@ -370,8 +507,39 @@ mod tests {
     }
 
     #[test]
+    fn cli_guides_when_nothing_names_a_project() {
+        for arguments in [
+            &[][..],
+            &["--open"],
+            &["--port", "0"],
+            &["--archive-root", "/tmp/archives"],
+        ] {
+            assert!(
+                matches!(parse_args(strings(arguments)), Err(RunError::NoProject)),
+                "{arguments:?}"
+            );
+        }
+        // A label or import root without its project is a mistake in a
+        // command and keeps the short error.
+        for arguments in [
+            &["--label", "demo=Demo"][..],
+            &["--import-root", "demo=/tmp/inbox"],
+        ] {
+            assert!(
+                matches!(parse_args(strings(arguments)), Err(RunError::Failure(_))),
+                "{arguments:?}"
+            );
+        }
+        // Help and version still win over the missing project.
+        assert!(matches!(
+            parse_args(strings(&["--open", "--help"])),
+            Err(RunError::Help)
+        ));
+    }
+
+    #[test]
     fn cli_rejects_missing_projects_unknown_options_and_orphan_labels() {
-        assert!(matches!(parse_args(Vec::new()), Err(RunError::Failure(_))));
+        assert!(matches!(parse_args(Vec::new()), Err(RunError::NoProject)));
         assert!(matches!(
             parse_args(strings(&["--host", "0.0.0.0"])),
             Err(RunError::Failure(_))
