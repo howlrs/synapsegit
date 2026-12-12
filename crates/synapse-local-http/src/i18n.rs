@@ -373,6 +373,7 @@ message_section! {
         upload_busy: "ファイルを取り込み、提案を記録しています…", "Importing the files and recording the proposal…";
         upload_success: "提案を記録しました。レビュー画面へ移動します。", "Proposal recorded. Opening the review page.";
         session_hint: "小文字英数字とハイフン、1–64文字。新しい名前で作成します。", "Lowercase letters, digits, and hyphens; 1–64 characters. Use a new name.";
+        default_name_hint: "提案された名前は、この端末の日付をもとに作られ、このページを開いた時点で使われていなかった名前です。変更できます。", "The suggested name uses this device's date and was unused when this page loaded. You can change it.";
         creator_name_hint: "UTF-8で300 bytes以内。", "Up to 300 UTF-8 bytes.";
         subject_hint: "UTF-8で500 bytes以内。", "Up to 500 UTF-8 bytes.";
         preview_note: "ローカルプレビューです。ファイルを選ぶだけでは送信・保存されません。Original／Current／AI outputの取り違えがないか確認してください。", "Local preview only. Choosing a file does not send or save it. Check that Original, Current, and AI output are not mixed up.";
@@ -521,6 +522,7 @@ message_section! {
         note_heading: "提案の生成メモ", "Proposal generation note";
         note_hint: "利用者が書き残した非公開のメモです。モデルが動いたことや、作者が誰かの証明ではありません。通常のアーカイブには含まれます。", "A private note written by the user. It does not prove that a model ran or who the author is. It is included in normal archives.";
         no_note: "生成メモなし", "No generation note";
+        note_unavailable: "生成メモを取得できませんでした。", "The generation note could not be loaded.";
         images_heading: "画像と出力", "Images and output";
         images_help: "画像は、確認済みのこのセッションの記録から読み込みます。", "The images are loaded from this session's verified record.";
         compare_open: "画像を拡大して比較", "Compare images at full size";
@@ -681,9 +683,9 @@ message_section! {
         download: "説明文ファイルを書き出す", "Export the description file";
         next_heading: "次の手順：bundleを生成・検証する", "Next: generate and verify the bundle";
         next_help: "ダウンロードはpresentation.tomlの作成だけです。画像・thumbnailを含めず、Coreの記録を書き換えません。外部への公開・共有も行いません。", "The download only creates presentation.toml. It contains no images or thumbnails, does not rewrite Core records, and does not publish or share anything externally.";
-        step_stop_writers: "localhostアプリを含むsourceへのwriterを停止し、checkpoint済みのsourceを用意します。", "Stop every writer to the source, including this localhost app, and prepare a checkpointed source.";
+        step_stop_writers: "このlocalhostアプリ（ターミナルでCtrl-C）も含め、sourceを使うSynapseGitをすべて停止します。", "Stop every SynapseGit process that uses the source, including this localhost app (press Ctrl-C in its terminal).";
         step_export: "既存CLIのsynapse-present exportで、ダウンロードしたファイルを--presentationに指定します。", "Run the existing CLI command synapse-present export with the downloaded file as --presentation.";
-        step_preview: "synapse-present previewで生成したbundleを検証します。read_only_source_busyの場合はwriter停止とcheckpointを確認してください。", "Verify the generated bundle with synapse-present preview. If it reports read_only_source_busy, check that writers are stopped and the source is checkpointed.";
+        step_preview: "synapse-present previewで生成したbundleを検証します。exportがread_only_source_busyを返した場合は、sourceを使うSynapseGitをすべて停止します。残ったrefs.sqlite3-wal・-shm・-journalは削除せず、refs.sqlite3とすべてのrefs.sqlite3-*ファイルを先に安全な場所へコピーしてから、Creator操作ガイドの「exportがrepositoryを使用中と報告したとき」に従ってください。", "Verify the generated bundle with synapse-present preview. If export reports read_only_source_busy, stop every SynapseGit process that uses the source. Do not delete a remaining refs.sqlite3-wal, -shm, or -journal file: copy refs.sqlite3 and every refs.sqlite3-* file somewhere safe first, then follow “If export says the repository is busy” in the Creator workflow guide.";
         step_share: "外部共有は生成物を確認した後の別操作です。", "Sharing externally is a separate step after you review the output.";
         example_intro: "実行例（SOURCE・BUNDLE・SESSIONは自分のローカルパスに置き換えます）：", "Example (replace SOURCE, BUNDLE, and SESSION with your own local values):";
     }

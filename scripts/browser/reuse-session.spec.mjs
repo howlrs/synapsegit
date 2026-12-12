@@ -31,12 +31,16 @@ async function decide(page, name) {
 
 test("import, restart, then reuse the interrupted proposal and record a new decision", async ({ page, app }) => {
   test.setTimeout(120_000);
-  await importProposal(page, app, "interrupted", "restart-source");
+  const generationNote = { tool: "中断前のツール", model: "中断前のモデル", prompt: "中断前のプロンプト", intent: "中断前の制作意図" };
+  await importProposal(page, app, "interrupted", "restart-source", generationNote);
   const sourceOids = await page.locator("img[data-synapse-image]").evaluateAll(images => images.map(image => image.dataset.oid));
   await app.restart();
   await page.goto(`${app.origin}/projects/interrupted/creator-sessions/restart-source`);
   await expect(page.getByRole("heading", { name: "セッションは未完了です", exact: true })).toBeVisible();
   await expect(page.getByText("新しいセッションでレビューできます", { exact: false }).first()).toBeVisible();
+  // The interrupted proposal still holds its generation note, as the re-review page shows.
+  for (const value of Object.values(generationNote)) await expect(page.locator("[data-generation-note]")).toContainText(value);
+  await expect(page.getByText("生成メモなし", { exact: true })).toHaveCount(0);
   for (const image of await page.locator("img[data-synapse-image]").all()) {
     await expect.poll(() => image.evaluate(node => node.complete && node.naturalWidth > 0)).toBe(true);
   }

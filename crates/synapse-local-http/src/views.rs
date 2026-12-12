@@ -1,8 +1,8 @@
 use axum::http::StatusCode;
 use synapse_local_service::{
-    ArchiveState, CreatorCandidateGroup, CreatorReport, CreatorSessionDetail,
-    CreatorSessionDiagnostic, CreatorSessionState, CreatorSessionSummary, MAX_CREATOR_CANDIDATES,
-    MAX_CREATOR_SESSION_SUMMARIES, ProjectState, ServiceError,
+    ArchiveState, CreatorCandidateGroup, CreatorReport, CreatorReuseReferenceContext,
+    CreatorSessionDetail, CreatorSessionDiagnostic, CreatorSessionState, CreatorSessionSummary,
+    MAX_CREATOR_CANDIDATES, MAX_CREATOR_SESSION_SUMMARIES, ProjectState, ServiceError,
 };
 
 use crate::i18n::Messages;
@@ -181,6 +181,9 @@ pub(crate) struct SessionPageView {
     pub(crate) creator_name: String,
     pub(crate) decision_recorded_at: TimeView,
     pub(crate) generation_note: String,
+    /// The record that would hold the note was not read successfully, so the
+    /// page must not claim that there is no note.
+    pub(crate) generation_note_unavailable: bool,
     pub(crate) source: Option<synapse_local_service::CreatorSourceBinding>,
     pub(crate) reuse_source: Option<synapse_local_service::CreatorReuseSourceBinding>,
     pub(crate) reuse_available: bool,
@@ -217,6 +220,7 @@ impl SessionPageView {
         session: &str,
         detail: CreatorSessionDetail,
         diagnostic: Option<CreatorSessionDiagnostic>,
+        recorded: Option<CreatorReuseReferenceContext>,
     ) -> Self {
         match detail {
             CreatorSessionDetail::Complete(detail) => {
@@ -255,6 +259,7 @@ impl SessionPageView {
                     annotations_json: String::from("null"),
                     annotations_unavailable: false,
                     generation_note: format_generation_note(m, detail.generation_note.as_ref()),
+                    generation_note_unavailable: false,
                     source: detail.source,
                     reuse_source: detail.reuse_source,
                     reuse_available: false,
@@ -285,6 +290,17 @@ impl SessionPageView {
             CreatorSessionDetail::Incomplete(incomplete) => {
                 let reuse_source = incomplete.reuse_source.clone();
                 let reuse_available = incomplete.recovery_supported;
+                // The interrupted proposal still holds its generation note.
+                // Show it from the same pinned read as the reuse page. Only a
+                // completed read may say "no note": a failed read, or no read
+                // at all, is shown as unavailable.
+                let (generation_note, generation_note_unavailable) = match recorded {
+                    Some(recorded) if !recorded.unavailable => (
+                        format_generation_note(m, recorded.generation_note.as_ref()),
+                        false,
+                    ),
+                    _ => (String::new(), true),
+                };
                 let images = reuse_source.as_ref().map_or_else(Vec::new, |source| {
                     Self::images(
                         m,
@@ -344,7 +360,8 @@ impl SessionPageView {
                     annotations: Vec::new(),
                     annotations_json: String::from("null"),
                     annotations_unavailable: false,
-                    generation_note: String::new(),
+                    generation_note,
+                    generation_note_unavailable,
                     source: None,
                     reuse_source: None,
                     reuse_available,
@@ -465,6 +482,7 @@ impl SessionPageView {
                 TimeView::from_recorded,
             ),
             generation_note: format_generation_note(m, report.generation_note.as_ref()),
+            generation_note_unavailable: false,
             source: report.source,
             reuse_source: report.reuse_source,
             reuse_available: report.disposition == "defer",

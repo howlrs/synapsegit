@@ -58,6 +58,7 @@ invocation、remote publish、durable identity／ACL、multi-process linearizabi
 - 検証済みの中断Proposal／完了Deferから3画像を引き継ぎ、元の判断を変更せず別sessionで再レビューする操作
 - CLIの`creator-run`は取り込みとHuman Decisionを別実行へ分けず、同一processのone-shot authorityで一回だけ判断する。候補の事前確認はInbox、再検討はlocalhostの新session再レビューを使う
 - v0.8.0の取り込み前ローカル画像プレビュー、サイズ・選択数表示、ファイル解除、UTF-8バイト上限の即時feedback、送信中の入力固定
+- v1.5.0より後のリリースでは、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案する（[#156](https://github.com/howlrs/synapsegit/issues/156)）。名前は変更でき、使用中の名前はserverが拒否する
 - v0.8.0のadopt／reject／deferの結果説明・確認、理由のUTF-8バイト数feedback、送信中の入力固定と、完了画面での記録された理由の表示（判断の変更・再開は不可）
 - current creator Ref／headと推奨actionを表示するread-only incomplete-session diagnostics
 - exact project確認、server-fixed limit、process-local job pollingを持つlocalhost `fsck` UI

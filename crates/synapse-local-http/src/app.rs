@@ -26,7 +26,7 @@ use crate::i18n::negotiate_page_language;
 use crate::security::{SecurityPolicy, enforce_local_request};
 use crate::staging::MAX_CREATOR_FILE_AGGREGATE_BYTES;
 use crate::state::{AppState, BlockingGates, OperationRegistry};
-use crate::templates::{css_asset, js_asset};
+use crate::templates::{css_asset, icon_asset, js_asset};
 
 pub(crate) const MAX_CONCURRENT_CREATOR_UPLOADS: usize = 2;
 // The file aggregate is the contractual payload. This small fixed allowance
@@ -57,11 +57,19 @@ impl Error for StartupError {}
 pub struct LocalHttpApplication {
     router: Router,
     origin: String,
+    blocking: BlockingGates,
 }
 
 impl LocalHttpApplication {
     pub fn origin(&self) -> &str {
         &self.origin
+    }
+
+    /// The gates that every blocking repository operation passes, so the
+    /// command-line runner can see whether such work is still in progress
+    /// when it stops.
+    pub(crate) fn blocking_gates(&self) -> BlockingGates {
+        self.blocking.clone()
     }
 
     pub fn into_router(self) -> Router {
@@ -101,7 +109,7 @@ pub(crate) fn build_with_identity(
     let state = AppState {
         service,
         security: security.clone(),
-        blocking,
+        blocking: blocking.clone(),
         uploads: Arc::new(Semaphore::new(MAX_CONCURRENT_CREATOR_UPLOADS)),
         operations: OperationRegistry::default(),
     };
@@ -157,6 +165,7 @@ pub(crate) fn build_with_identity(
         )
         .route("/assets/app.css", get(css_asset))
         .route("/assets/app.js", get(js_asset))
+        .route("/assets/icon.svg", get(icon_asset))
         .route("/api/v1/health", get(api_health))
         .route("/api/v1/projects", get(api_projects))
         .route(
@@ -240,7 +249,11 @@ pub(crate) fn build_with_identity(
             enforce_local_request,
         ));
 
-    LocalHttpApplication { router, origin }
+    LocalHttpApplication {
+        router,
+        origin,
+        blocking,
+    }
 }
 
 pub(crate) fn random_hex(byte_count: usize) -> Result<String, StartupError> {

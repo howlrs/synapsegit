@@ -4,6 +4,7 @@
 
 mod app;
 mod cli;
+mod default_names;
 mod handlers;
 mod i18n;
 mod problem;

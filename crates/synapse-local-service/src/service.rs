@@ -52,6 +52,8 @@ pub const MAX_PENDING_CREATOR_SESSIONS: usize = 64;
 pub const MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT: usize = 8;
 pub const MAX_IMPORT_INBOX_ITEMS: usize = 256;
 pub const MAX_STAGED_IMPORTS: usize = 8;
+const CREATOR_PROPOSAL_REF_PREFIX: &str = "proposal/creator-agent/";
+const CREATOR_DECISION_REF_PREFIX: &str = "decision/creator/";
 const STAGED_IMPORT_TTL: Duration = Duration::from_secs(15 * 60);
 /// Server-fixed work ceiling for one HTTP-facing maintenance integrity check.
 ///
@@ -166,6 +168,17 @@ impl ServiceError {
             retryable,
             diagnostic: None,
         }
+    }
+
+    /// The local application is stopping and no longer starts repository
+    /// work. Nothing was started for the request, so retrying once the
+    /// application runs again is safe.
+    pub fn stopping() -> Self {
+        Self::new(
+            "service_unavailable",
+            "The local application is stopping; retry after it starts again.",
+            true,
+        )
     }
 
     fn with_diagnostic(mut self, diagnostic: impl Into<String>) -> Self {
@@ -359,7 +372,7 @@ impl PendingRegistry {
                 }
                 PendingEntryState::Ready(_) => ServiceError::new(
                     "creator_session_exists",
-                    "The creator session already has a pending review.",
+                    "A creator session with this name already exists.",
                     false,
                 ),
                 PendingEntryState::OutcomeUnknown => ServiceError::review_state_lost(),
@@ -642,11 +655,7 @@ impl LocalService {
                         .refs
                         .iter()
                         .filter_map(|reference| {
-                            reference
-                                .name
-                                .strip_prefix("proposal/creator-agent/")
-                                .or_else(|| reference.name.strip_prefix("decision/creator/"))
-                                .map(str::to_owned)
+                            creator_session_for_ref(&reference.name).map(str::to_owned)
                         })
                         .collect::<std::collections::BTreeSet<_>>()
                 })
@@ -855,6 +864,17 @@ impl LocalService {
         HealthResponse::new(server_instance)
     }
 
+    /// How many creator reviews this process holds ready for a decision,
+    /// across all projects. Reviews are process-local: when the process
+    /// stops, each such session stays incomplete with its proposal saved.
+    pub fn reviews_waiting_for_decision(&self) -> usize {
+        lock_registry(&self.pending)
+            .entries
+            .values()
+            .filter(|entry| matches!(entry.state, PendingEntryState::Ready(_)))
+            .count()
+    }
+
     pub fn list_projects(&self) -> ProjectList {
         ProjectList {
             projects: self
@@ -1001,6 +1021,50 @@ impl LocalService {
                 false,
             )),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(ServiceError::new(
+                "storage_error",
+                "The archive destination could not be inspected.",
+                true,
+            )
+            .with_diagnostic(error.to_string())),
+        }
+    }
+
+    /// Report whether `archive_name` is free in the server-owned archive root,
+    /// using the same no-follow existence test as
+    /// [`Self::validate_archive_export_request`].
+    ///
+    /// This is advisory, for suggesting a name before a request is made: the
+    /// export request and Core's no-replace publication still check the name
+    /// again, so a name taken in between is refused rather than replaced. A
+    /// root that is missing, or is no longer a real directory, is an error
+    /// rather than a sign that every name is free.
+    pub fn archive_name_available(&self, archive_name: &str) -> Result<bool, ServiceError> {
+        if !is_slug(archive_name) {
+            return Ok(false);
+        }
+        let archive_root = self.archive_root.as_ref().ok_or_else(|| {
+            ServiceError::new(
+                "service_unavailable",
+                "Archive export is unavailable because no archive root is configured.",
+                false,
+            )
+        })?;
+        let root_unavailable = || {
+            ServiceError::new(
+                "storage_error",
+                "The server-owned archive root is not an accessible directory.",
+                true,
+            )
+        };
+        match fs::symlink_metadata(archive_root) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => return Err(root_unavailable()),
+            Err(error) => return Err(root_unavailable().with_diagnostic(error.to_string())),
+        }
+        match fs::symlink_metadata(archive_root.join(archive_name)) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
             Err(error) => Err(ServiceError::new(
                 "storage_error",
                 "The archive destination could not be inspected.",
@@ -1419,7 +1483,13 @@ impl LocalService {
                 })
             })
             .transpose()?
-            .ok_or_else(ServiceError::outcome_unknown)
+            .ok_or_else(|| {
+                // This snapshot was taken under the project writer lock after
+                // the entry became ready, so a mismatch is an unexpected Ref
+                // change. Keep the reported unknown outcome undecidable.
+                self.mark_outcome_unknown(&review_id);
+                ServiceError::outcome_unknown()
+            })
     }
 
     /// Publish one server-fixed Human decision through the exact pending
@@ -1649,11 +1719,24 @@ impl LocalService {
 
     /// Build the session detail and, when incomplete, its structured
     /// diagnostic from one exact Ref snapshot for server-rendered views.
+    ///
+    /// For an incomplete session whose interrupted proposal was verified for
+    /// reuse, the third value is the text recorded with that proposal (its
+    /// generation note), read from the binding's pinned heads exactly as the
+    /// reuse confirmation reads it. It is display data for this page only and
+    /// is not part of the `/api/v1` session representation.
     pub fn get_creator_session_with_diagnostic(
         &self,
         project_key: &str,
         session: &str,
-    ) -> Result<(CreatorSessionDetail, Option<CreatorSessionDiagnostic>), ServiceError> {
+    ) -> Result<
+        (
+            CreatorSessionDetail,
+            Option<CreatorSessionDiagnostic>,
+            Option<CreatorReuseReferenceContext>,
+        ),
+        ServiceError,
+    > {
         if !is_slug(session) {
             return Err(ServiceError::session_not_found());
         }
@@ -1669,17 +1752,23 @@ impl LocalService {
             session,
             &ready_pending,
         )?;
-        let diagnostic = if matches!(&detail, CreatorSessionDetail::Incomplete(_)) {
-            Some(creator_session_diagnostic_from_snapshot_with_pending(
-                &repository,
-                &snapshot,
-                session,
-                &ready_pending,
-            )?)
+        let (diagnostic, recorded) = if let CreatorSessionDetail::Incomplete(incomplete) = &detail {
+            (
+                Some(creator_session_diagnostic_from_snapshot_with_pending(
+                    &repository,
+                    &snapshot,
+                    session,
+                    &ready_pending,
+                )?),
+                incomplete
+                    .reuse_source
+                    .as_ref()
+                    .map(|binding| reuse_reference_context(&repository, binding)),
+            )
         } else {
-            None
+            (None, None)
         };
-        Ok((detail, diagnostic))
+        Ok((detail, diagnostic, recorded))
     }
 
     fn creator_session_from_snapshot(
@@ -1850,34 +1939,40 @@ impl LocalService {
         Ok(())
     }
 
+    /// Ready reviews whose heads match `snapshot`, for overlaying a view of it.
+    ///
+    /// This never changes an entry. Views capture `snapshot` without the
+    /// project writer lock, so it can predate a proposal that became ready
+    /// before the registry lock was taken; a mismatch here says nothing about
+    /// the entry, which is only left out of this view. Writers recheck the
+    /// live heads under the writer lock and invalidate there: `claim_ready`,
+    /// `restore_ready_after_error`, and the end of the begin that published it.
     fn ready_pending(
         &self,
         project_key: &str,
         snapshot: &RefSnapshot,
     ) -> Result<Vec<ReadyPending>, ServiceError> {
-        let mut registry = lock_registry(&self.pending);
+        let registry = lock_registry(&self.pending);
         let mut ready = Vec::new();
-        for (review_id, entry) in &mut registry.entries {
+        for (review_id, entry) in &registry.entries {
             if entry.project_key != project_key {
                 continue;
             }
-            let receipt = match &entry.state {
-                PendingEntryState::Ready(ready) => ready.receipt.clone(),
-                _ => continue,
+            let PendingEntryState::Ready(state) = &entry.state else {
+                continue;
             };
+            let receipt = &state.receipt;
             if entry.proposal_head.as_deref() == Some(receipt.proposal_head.as_str())
-                && pending_heads_match(snapshot, &receipt)
+                && pending_heads_match(snapshot, receipt)
             {
                 ready.push(ReadyPending {
                     review_id: review_id.clone(),
                     server_instance: entry.server_instance.clone(),
-                    receipt,
+                    receipt: receipt.clone(),
                     subject_label: entry.subject_label.clone(),
                     creator_name: entry.creator_name.clone(),
                     source_session: entry.source_session.clone(),
                 });
-            } else {
-                entry.state = PendingEntryState::OutcomeUnknown;
             }
         }
         Ok(ready)
@@ -2784,28 +2879,10 @@ fn pending_session(
     pending: ReadyPending,
 ) -> Result<PendingCreatorSession, ServiceError> {
     let receipt = pending.receipt;
-    let reuse_reference = receipt.reuse_source.as_ref().map(|binding| {
-        match creator_reuse_source_context_from_binding(repository, binding) {
-            Ok((deferred_rationale, generation_note, annotations)) => {
-                CreatorReuseReferenceContext {
-                    kind: binding.kind.clone(),
-                    unavailable: false,
-                    deferred_rationale,
-                    generation_note,
-                    annotations,
-                }
-            }
-            // Reference text is deliberately non-authoritative.  Surface an
-            // unavailable state instead of substituting current source Refs.
-            Err(_) => CreatorReuseReferenceContext {
-                kind: binding.kind.clone(),
-                unavailable: true,
-                deferred_rationale: None,
-                generation_note: None,
-                annotations: None,
-            },
-        }
-    });
+    let reuse_reference = receipt
+        .reuse_source
+        .as_ref()
+        .map(|binding| reuse_reference_context(repository, binding));
     Ok(PendingCreatorSession {
         state: PendingReviewState::PendingReview,
         snapshot: snapshot_context(snapshot, None),
@@ -2827,6 +2904,33 @@ fn pending_session(
         comparison: comparison_evidence(receipt.comparison),
         metadata_warnings: Vec::new(),
     })
+}
+
+/// Read the reference-only text recorded under a reuse binding's pinned heads,
+/// the same read the reuse confirmation uses. Current source Refs are never
+/// consulted.
+fn reuse_reference_context(
+    repository: &Repository,
+    binding: &synapse_creator::CreatorReuseSourceBinding,
+) -> CreatorReuseReferenceContext {
+    match creator_reuse_source_context_from_binding(repository, binding) {
+        Ok((deferred_rationale, generation_note, annotations)) => CreatorReuseReferenceContext {
+            kind: binding.kind.clone(),
+            unavailable: false,
+            deferred_rationale,
+            generation_note,
+            annotations,
+        },
+        // Reference text is deliberately non-authoritative.  Surface an
+        // unavailable state instead of substituting current source Refs.
+        Err(_) => CreatorReuseReferenceContext {
+            kind: binding.kind.clone(),
+            unavailable: true,
+            deferred_rationale: None,
+            generation_note: None,
+            annotations: None,
+        },
+    }
 }
 
 fn core_disposition(decision: CreatorDecision) -> CoreCreatorDisposition {
@@ -3216,6 +3320,21 @@ fn discover_sessions(
     )
 }
 
+/// Return the creator session that a Ref belongs to, using the Ref grammar of
+/// the dashboard listing and of creator publication.
+///
+/// Creator publication refuses a session name while either its proposal or
+/// its decision Ref exists, so every name returned here for a captured Ref
+/// snapshot is already used. This is an advisory read of one snapshot: a name
+/// reserved by an in-flight upload has no Ref yet, and the write path remains
+/// the authority on whether a name is free.
+pub fn creator_session_for_ref(ref_name: &str) -> Option<&str> {
+    ref_name
+        .strip_prefix(CREATOR_PROPOSAL_REF_PREFIX)
+        .or_else(|| ref_name.strip_prefix(CREATOR_DECISION_REF_PREFIX))
+        .filter(|session| is_slug(session))
+}
+
 fn discover_dashboard_sessions(
     snapshot: &RefSnapshot,
 ) -> Result<Vec<CreatorSessionSummary>, ServiceError> {
@@ -3232,10 +3351,10 @@ fn discover_dashboard_sessions(
     // every unrelated session fail before the bounded overview can render.
     let mut sessions = BTreeMap::<String, Heads>::new();
     for reference in &snapshot.refs {
-        let (prefix, proposal) = if reference.name.starts_with("proposal/creator-agent/") {
-            ("proposal/creator-agent/", true)
-        } else if reference.name.starts_with("decision/creator/") {
-            ("decision/creator/", false)
+        let (prefix, proposal) = if reference.name.starts_with(CREATOR_PROPOSAL_REF_PREFIX) {
+            (CREATOR_PROPOSAL_REF_PREFIX, true)
+        } else if reference.name.starts_with(CREATOR_DECISION_REF_PREFIX) {
+            (CREATOR_DECISION_REF_PREFIX, false)
         } else {
             continue;
         };
@@ -4053,6 +4172,159 @@ mod tests {
         assert_eq!(committed.receipt.decision_head, "decision");
         assert!(lock_registry(&service.pending).entries.is_empty());
         assert!(!repository.exists());
+    }
+
+    /// A real repository and service. Pages capture their Ref snapshot
+    /// without the project writer lock and read the pending registry
+    /// afterwards, so a test can stand in for one by capturing a snapshot,
+    /// letting writers run, and only then building the page from it.
+    struct PageRaceFixture {
+        root: PathBuf,
+        service: LocalService,
+    }
+
+    impl PageRaceFixture {
+        fn new(name: &str) -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            // Publication refuses symlinked parents such as macOS `/var`.
+            let parent = std::env::temp_dir().canonicalize().unwrap();
+            // Only a directory this fixture created is ever removed: an
+            // existing path, including a symlink, is skipped, never reused.
+            let root = (0..64)
+                .find_map(|_| {
+                    let candidate = parent.join(format!(
+                        "synapse-local-service-{name}-{}-{}",
+                        std::process::id(),
+                        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                    ));
+                    match fs::create_dir(&candidate) {
+                        Ok(()) => Some(candidate),
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => None,
+                        Err(error) => panic!("test directory could not be created: {error}"),
+                    }
+                })
+                .expect("a fresh test directory name is available");
+            fs::create_dir(root.join("repository")).unwrap();
+            let service = LocalService::new([ProjectRegistration::new(
+                "project",
+                "Project",
+                root.join("repository"),
+            )])
+            .unwrap();
+            Self { root, service }
+        }
+
+        fn begin(&self, session: &str) -> PendingCreatorSession {
+            let image = |role: &str, bytes: &[u8]| {
+                let path = self.root.join(format!("{session}-{role}"));
+                fs::write(&path, bytes).unwrap();
+                path
+            };
+            self.service
+                .begin_creator_session(
+                    "project",
+                    "server",
+                    BeginCreatorSessionRequest {
+                        generation_note: None,
+                        session: session.into(),
+                        subject_label: "subject".into(),
+                        creator_name: "creator".into(),
+                        original_image: image("original.png", b"\x89PNG\r\n\x1a\noriginal"),
+                        current_image: image("current.bin", b"current"),
+                        ai_output: image("ai-output.gif", b"GIF89aai-output"),
+                    },
+                )
+                .unwrap()
+        }
+
+        fn snapshot(&self) -> RefSnapshot {
+            capture_snapshot(&self.service.open_repository("project").unwrap()).unwrap()
+        }
+
+        /// The rows the session list and project status build from `snapshot`.
+        fn page(&self, snapshot: &RefSnapshot) -> Vec<CreatorSessionSummary> {
+            let repository = self.service.open_repository("project").unwrap();
+            self.service
+                .dashboard_sessions_with_pending(&repository, snapshot, "project")
+                .unwrap()
+        }
+
+        fn adopt(
+            &self,
+            session: &str,
+            review_id: &str,
+        ) -> Result<CreatorDecisionResponse, ServiceError> {
+            self.service.decide_creator_session(
+                "project",
+                session,
+                "server",
+                CreatorDecisionRequest {
+                    annotations: None,
+                    review_id: review_id.into(),
+                    disposition: CreatorDecision::Adopt,
+                    rationale: None,
+                },
+            )
+        }
+    }
+
+    impl Drop for PageRaceFixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn page_state(rows: &[CreatorSessionSummary], session: &str) -> Option<CreatorSessionState> {
+        rows.iter()
+            .find(|row| row.session == session)
+            .map(|row| row.state)
+    }
+
+    #[test]
+    fn a_page_read_while_an_import_finishes_keeps_the_new_review_decidable() {
+        let fixture = PageRaceFixture::new("page-before-import");
+        // The page captures its snapshot, then the import publishes its Refs
+        // and becomes ready before the page reads the pending registry.
+        let page_snapshot = fixture.snapshot();
+        let pending = fixture.begin("imported");
+        let page = fixture.page(&page_snapshot);
+        assert_eq!(page_state(&page, "imported"), None);
+
+        let next_page = page_state(&fixture.page(&fixture.snapshot()), "imported");
+        let decided = fixture.adopt("imported", &pending.review_id);
+        assert!(
+            matches!(decided, Ok(CreatorDecisionResponse::Complete(_))),
+            "a page view must not cost the creator the review: {:?}",
+            decided.err().map(|error| error.code().to_owned())
+        );
+        assert_eq!(next_page, Some(CreatorSessionState::PendingReview));
+    }
+
+    #[test]
+    fn a_page_read_after_the_decision_committed_cannot_bring_the_review_back() {
+        let fixture = PageRaceFixture::new("page-after-decision");
+        let pending = fixture.begin("decided");
+        // The page captures its snapshot while the review is ready and reads
+        // the registry only after the decision has committed and consumed it.
+        let page_snapshot = fixture.snapshot();
+        fixture.adopt("decided", &pending.review_id).unwrap();
+        let page = fixture.page(&page_snapshot);
+        assert_ne!(
+            page_state(&page, "decided"),
+            Some(CreatorSessionState::PendingReview)
+        );
+        assert!(lock_registry(&fixture.service.pending).entries.is_empty());
+        assert_eq!(
+            page_state(&fixture.page(&fixture.snapshot()), "decided"),
+            Some(CreatorSessionState::Complete)
+        );
+        assert_eq!(
+            fixture
+                .adopt("decided", &pending.review_id)
+                .unwrap_err()
+                .code(),
+            "creator_review_state_lost"
+        );
     }
 
     #[test]

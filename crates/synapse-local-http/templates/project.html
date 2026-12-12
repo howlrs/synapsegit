@@ -119,8 +119,10 @@
     <div class="form-grid">
       <div class="field">
         <label for="creator-session">{{ m.project.session_label }}</label>
-        <input id="creator-session" name="session" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" aria-describedby="creator-session-hint" autocomplete="off" placeholder="first-review">
+        <input id="creator-session" name="session" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" aria-describedby="creator-session-hint{% if !session_default.is_empty() %} creator-session-default-hint{% endif %} creator-session-exists" autocomplete="off" value="{{ session_default }}" data-defaults-by-date="{{ session_defaults_by_date }}" data-default-hint="creator-session-default-hint" data-listed-sessions="{{ listed_sessions }}">
         <span id="creator-session-hint" class="field__hint">{{ m.project.session_hint }}</span>
+        <span id="creator-session-default-hint" class="field__hint"{% if session_default.is_empty() %} hidden{% endif %}>{{ m.project.default_name_hint }}</span>
+        <span id="creator-session-exists" class="field__error" data-creator-session-exists aria-live="polite" hidden></span>
       </div>
       <div class="field">
         <label for="creator-name">{{ m.common.field_creator_name }}</label>
@@ -241,11 +243,12 @@
     data-busy-message="{{ m.project.export_busy }}"
   >
     <div class="form-grid">
-      <label class="field">
-        <span>{{ m.project.archive_name }}</span>
-        <input name="archive_name" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" autocomplete="off" placeholder="nightly-2026-08-26">
-        <span class="field__hint">{{ m.project.archive_name_hint }}</span>
-      </label>
+      <div class="field">
+        <label for="archive-export-name">{{ m.project.archive_name }}</label>
+        <input id="archive-export-name" name="archive_name" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" aria-describedby="archive-export-name-hint{% if !archive_default.is_empty() %} archive-export-name-default-hint{% endif %}" autocomplete="off" value="{{ archive_default }}" data-defaults-by-date="{{ archive_defaults_by_date }}" data-default-hint="archive-export-name-default-hint">
+        <span id="archive-export-name-hint" class="field__hint">{{ m.project.archive_name_hint }}</span>
+        <span id="archive-export-name-default-hint" class="field__hint"{% if archive_default.is_empty() %} hidden{% endif %}>{{ m.project.default_name_hint }}</span>
+      </div>
       <label class="field">
         <span>{{ m.project.confirm_key_before }}<code>{{ project_key }}</code>{{ m.project.confirm_key_after }}</span>
         <input name="confirm_project_key" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" autocomplete="off" placeholder="{{ project_key }}">
@@ -286,7 +289,7 @@
     <div class="form-grid">
       <label class="field">
         <span>{{ m.project.archive_name }}</span>
-        <input name="archive_name" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" autocomplete="off" placeholder="nightly-2026-08-26">
+        <input name="archive_name" required maxlength="64" pattern="[a-z][a-z0-9\-]{0,63}" autocomplete="off">
         <span class="field__hint">{{ m.project.restore_name_hint }}</span>
       </label>
       <label class="field">

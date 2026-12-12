@@ -9,6 +9,28 @@ milestone.
 
 ### Added
 
+- SynapseGit has a project icon: an S-shaped line that joins an open circle
+  (an AI candidate nobody has decided on yet) to a filled circle (a recorded
+  human decision). The local app shows it beside the product name and as the
+  browser tab icon, served from `/assets/icon.svg`; it replaces the "SG"
+  letters in the header. The source is `docs/assets/brand/synapsegit-icon.svg`,
+  a static SVG with no script, font, or external reference.
+  `docs/distribution.md` describes where it is used and how to display it.
+  Like the name, the icon is not licensed for other uses: LICENSE Section 4(g)
+  requires the rights holders' written permission.
+- The localhost Import form now fills in an unused session name, and the
+  Archive export form an unused archive name, so you no longer have to make up
+  a new name for every import or export. The names are `session-<date>-<n>`
+  and `<project key>-<date>`, with `-2`, `-3`, and so on when that archive
+  already exists. The date is this device's date, as the hint under each field
+  says, and you can change either name. If you type the name of a session
+  shown in the project's session list, the form says so and does not send it.
+  That list holds at most 200 sessions, and the server still refuses any name
+  already in use when you submit. A taken archive name now says so, instead of
+  reporting that the archive could not be verified. The fixed past-date
+  example in the archive name fields is gone, and the restore form's archive
+  name stays empty. The derive and re-review forms still start empty, and the
+  Inbox session field is unchanged.
 - A comparison page in the localhost app shows side by side the AI outputs of
   sessions that record the same Original and Current, such as several
   candidates tried from one record. Until now each candidate had to be opened
@@ -24,10 +46,69 @@ milestone.
 
 ### Changed
 
-- Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
+- Updated `jsonschema` 0.60.2 → 0.63.2, `toml` 1.1.8 → 1.2.3, `mime` 0.3.17 →
+  0.3.18, and compatible transitive crates, and regenerated
+  `THIRD_PARTY_NOTICES.md`. `rusqlite` stays at 0.39.0 because 0.41 through
+  0.43 need Rust 1.89 and the workspace remains on 1.88.
+- When `synapse present export` refuses an output folder or a
+  `presentation.toml` because a folder above it is a symbolic link, the
+  `unsafe_path` message now names the link, where it points, and the resolved
+  path to use instead, and suggests keeping publication files under the home
+  folder. On macOS `/tmp` and `/var` are such links, and `mktemp -d` returns a
+  folder under `/var`, so AI agents often hit this refusal with no hint of
+  what to do. The paths that are refused, and the error code, are unchanged;
+  the resolved path is read only to write the message (#183). When the output
+  folder already exists, the `destination_exists` message now says that
+  `--replace` updates a bundle made by an earlier export.
 
 ### Fixed
 
+- The localhost API now requires JSON objects when recording a Human Decision,
+  reusing a session, starting a staged Inbox review, running `fsck`, exporting
+  or restoring an archive, or preparing presentation text. These requests used
+  to interpret JSON array elements as fields in order. An array now returns
+  the same `local_request_denied` error as malformed JSON.
+- Opening a project's pages while an import into it is finishing no longer
+  loses the new review. A project page, session list, or session page loaded
+  at that moment could make later pages stop showing the review as waiting for
+  a decision, and recording the decision failed with
+  `creator_review_state_lost` ("This process's review state was lost") even
+  though nothing had changed. Such a page may still leave the new review out
+  until it is reloaded. A review whose Refs another program moved is still
+  refused when the decision is recorded, and stays refused after that, even
+  if the Refs are moved back. Until a decision is tried, moving the Refs back
+  to the same heads makes the review available to decide again.
+- On Linux and macOS, `synapse serve` and `synapse-local` stop cleanly when
+  their terminal is closed or on SIGTERM, which `kill`, service managers, and
+  test harnesses send, as they already did on Ctrl-C. Both ended the process at
+  once, so a review still waiting for a decision left `refs.sqlite3-wal` and
+  `refs.sqlite3-shm` beside the repository, and `synapse present export` then
+  failed with `read_only_source_busy` even though nothing was running. Open
+  requests now get up to 10 seconds to finish, and a second Ctrl-C, SIGTERM, or
+  SIGHUP ends that wait; before, one stalled request kept the server running after
+  Ctrl-C and further Ctrl-C did nothing. Repository work that has already
+  started always finishes before the repository is closed, and the server says
+  when it is waiting. It also says how many reviews were still waiting for a
+  decision; they stay incomplete, and after restarting each one can be reviewed
+  again in a new session. A stop requested during startup takes effect once the
+  server has started, instead of interrupting the creation of a repository.
+  Closing the terminal now stops a server started with `nohup` as well; to
+  keep one running, use `tmux`, `screen`, `setsid`, or a service manager.
+  `kill -9` or a crash still cannot close the repository.
+- The `read_only_source_busy` message says what to do. Stop every program that
+  uses the repository's database: SynapseGit, SQLite tools, and a service
+  manager that could restart the server. Files left beside `refs.sqlite3` can
+  hold committed changes, such as a review's proposal, so never delete them:
+  keep those programs stopped, copy the files with `refs.sqlite3` first, then follow "If export says the repository is
+  busy" in the Creator workflow, which says when `synapse fsck` may be run, how
+  to check its result, and how to undo it. The error code is unchanged.
+- The localhost page of a session left incomplete by a restart shows the
+  generation note recorded with its proposal. It said "No generation note"
+  even when one was recorded, while the page for reviewing the same proposal
+  in a new session showed the note. Both pages now read it from the same
+  verified proposal. If the note cannot be read, the page says so instead of
+  claiming there is none. The JSON session API is unchanged; the note of an
+  interrupted proposal remains available from its re-review confirmation.
 - On the session list, a session awaiting review showed "Unavailable" for its
   decision and recorded time, which read like a failed read. It has neither
   yet, so the row now shows its state alone and "—" for the time.

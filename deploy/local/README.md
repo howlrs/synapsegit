@@ -107,6 +107,11 @@ required for write and maintenance POST actions because unsafe API requests
 require the process-local custom token header; server-rendered read and
 diagnostics views remain available without it.
 
+Send JSON objects for Human Decision, session reuse, staged Inbox review,
+`fsck`, archive export and restore, and presentation sidecar requests. The
+localhost API rejects positional arrays with HTTP 400 `local_request_denied`,
+the same error returned for malformed request JSON.
+
 ![SynapseGit Localのproject dashboard。creator sessions、Refs、最近のreflogを表示](../../docs/assets/synapse-local/project-dashboard.png)
 
 *Project dashboard — one localhost processで、creator session、現在のRefs、最近のreflogを確認する画面です。Public serviceやGCP CLI smokeの画面ではありません。*
@@ -161,6 +166,37 @@ The process prints an origin such as `http://127.0.0.1:8787`. Open that exact
 URL in a browser. Press Ctrl-C in the terminal to stop it. The browser session
 token is generated in memory and injected into the served application; it is
 not printed in the URL or accepted as a query parameter.
+
+On Linux and macOS, closing the terminal (SIGHUP) or SIGTERM, which
+`kill PID`, service managers, and test harnesses send, stops it the same way
+as Ctrl-C. It stops accepting connections and waits up to 10 seconds for open
+requests. A second Ctrl-C, SIGTERM, or SIGHUP ends that wait, but repository
+work that has already started always finishes first; the server prints a line
+while it waits for either. A review still waiting for a decision stays
+incomplete with its proposal saved, as on any restart, and the server prints
+how many there were: after restarting, open each such session and choose
+**この提案を新しいセッションでレビューする** (Review this proposal in a new
+session). The repository is closed, so no `refs.sqlite3-wal` or
+`refs.sqlite3-shm` remains. A stop
+requested while the server is starting takes effect once it has started.
+
+SIGHUP is a stop request even when the server was started with `nohup`, so
+closing the terminal also stops a server started as `nohup synapse serve … &`.
+To keep it running after the terminal closes, run it inside `tmux` or
+`screen`, start it with `setsid` on Linux, or run it under a service manager.
+
+`kill -9` (SIGKILL), a crash, or a power loss cannot close the repository, and
+`synapse present export` then refuses it with `read_only_source_busy`. Do not
+delete those files: they can hold committed Ref updates, such as a review's
+proposal. When they were left by this repository's own process, keep every
+program that uses the repository's database stopped (SynapseGit processes, any
+SQLite tool, and a service manager that could restart the server) through the
+copy, the `fsck`, and any undo. Copy `refs.sqlite3` with every
+`refs.sqlite3-*` file to a safe place, then follow
+[If export says the repository is busy](../../docs/creator_workflow.en.md#if-export-says-the-repository-is-busy)
+to run `synapse fsck <repo>` and check its result. If they came from copying
+or restoring files by hand, do not run `fsck`; the same section says what to
+do instead.
 
 `--project KEY=PATH` may be repeated. Keys must match
 `[a-z][a-z0-9-]{0,63}`; duplicate keys and duplicate canonical paths are
@@ -240,6 +276,35 @@ Replacing or clearing a file, resetting the form, or leaving the page releases
 its preview URL. This preflight UI requires JavaScript and is included in the
 tagged v1.5.0 binary.
 
+### Suggested session and archive names
+
+In releases after v1.5.0, the Import form's session name and the Archive
+export form's archive name start with a suggested name that you can change.
+The session name is `session-YYYY-MM-DD-N` with the smallest `N` from 1 that
+no creator-session Ref in the project uses. The archive name is
+`<project key>-YYYY-MM-DD`, then `-2`, `-3`, and so on while an entry with that
+name exists directly under the archive root. A long project key is shortened,
+without a trailing hyphen, so the name fits 64 characters.
+
+The date is this device's date. The server never reads a date from the
+browser. It prepares one suggestion for each of yesterday, today, and tomorrow
+in UTC, which covers every time zone, and the page uses the one for the
+device's date while the field still holds the server's suggestion. If the
+device's date is none of those three, the field keeps the suggestion for
+today's UTC date. Session suggestions come from the Ref snapshot the page
+already reads. Archive suggestions only check whether each name exists, trying
+up to 100 names per date (300 in all). If every name for the device's date
+is taken, or the archive root cannot be checked, the field is empty and the
+hint is hidden.
+
+A suggestion is computed when the page loads and reserves nothing. If you type
+the name of a session in the project's session list (up to 200), the form says
+so and does not send it. The server still refuses a session or archive name
+that is already in use when you submit, and a taken archive name is reported
+as such in the form. The restore form's archive name stays empty; copy it from
+the Archives list. The derive and re-review forms and the Inbox session field
+are unchanged.
+
 ### Inspect image details before deciding (v0.8.1)
 
 ![Current and AI output in the actual localhost image comparison dialog](../../docs/assets/synapse-local/image-comparison.png)
@@ -276,7 +341,7 @@ dialog is included in the v1.5.0 tagged binary.
 
 ### Review an interrupted or deferred proposal again
 
-After a restart, an incomplete session whose recorded proposal can be verified shows its three images read-only and offers **この提案を新しいセッションでレビューする**. A complete `Defer` instead offers **保留した提案を改めて判断する**. Both routes open a confirmation page with the fixed source heads and make a fresh session from the recorded images; neither resumes or changes the source decision. A changed source is rejected at creation time. The private relationship survives archive export and restore, but public profile v1 export and the sidecar form refuse these sessions.
+After a restart, an incomplete session whose recorded proposal can be verified shows its three images and the generation note recorded with the proposal read-only, and offers **この提案を新しいセッションでレビューする**. A complete `Defer` instead offers **保留した提案を改めて判断する**. Both routes open a confirmation page with the fixed source heads and make a fresh session from the recorded images; neither resumes or changes the source decision. A changed source is rejected at creation time. The private relationship survives archive export and restore, but public profile v1 export and the sidecar form refuse these sessions.
 
 ### Enable a project import inbox
 
