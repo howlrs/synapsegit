@@ -25,6 +25,16 @@ milestone.
   0.3.18, and compatible transitive crates, and regenerated
   `THIRD_PARTY_NOTICES.md`. `rusqlite` stays at 0.39.0 because 0.41 through
   0.43 need Rust 1.89 and the workspace remains on 1.88.
+- When `synapse present export` refuses an output folder or a
+  `presentation.toml` because a folder above it is a symbolic link, the
+  `unsafe_path` message now names the link, where it points, and the resolved
+  path to use instead, and suggests keeping publication files under the home
+  folder. On macOS `/tmp` and `/var` are such links, and `mktemp -d` returns a
+  folder under `/var`, so AI agents often hit this refusal with no hint of
+  what to do. The paths that are refused, and the error code, are unchanged;
+  the resolved path is read only to write the message (#183). When the output
+  folder already exists, the `destination_exists` message now says that
+  `--replace` updates a bundle made by an earlier export.
 
 ### Fixed
 

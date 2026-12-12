@@ -130,9 +130,13 @@ export PATH="$HOME/.local/bin:$PATH"
 synapse --version
 ```
 
-`synapse present` refuses a publication path whose parent folders include a
-symbolic link. On macOS `/tmp` and `/var` are symbolic links, so keep
-publication inputs and outputs under your home folder.
+`synapse present export` refuses an output folder or `presentation.toml` whose
+parent folders include a symbolic link, and the `unsafe_path` error names the
+link. On macOS `/tmp` and `/var` are symbolic links into `/private`, and
+`mktemp -d` returns a folder under `/var`. Keep publication inputs and outputs
+under your home folder, or pass the resolved path instead, for example
+`/private/tmp/work/view` for `/tmp/work/view`. The error prints that resolved
+path; check that it is where you meant before you use it.
 
 The binaries are not signed or notarized by Apple. Files downloaded with `curl`
 carry no quarantine attribute and run directly. If you downloaded the archive
