@@ -48,7 +48,7 @@ linked into every distributed binary.
 | errno | 0.3.14 | MIT OR Apache-2.0 | https://github.com/lambda-fairy/rust-errno |
 | fallible-iterator | 0.3.0 | MIT/Apache-2.0 | https://github.com/sfackler/rust-fallible-iterator |
 | fallible-streaming-iterator | 0.1.9 | MIT/Apache-2.0 | https://github.com/sfackler/fallible-streaming-iterator |
-| fancy-regex | 0.19.2 | MIT | https://github.com/fancy-regex/fancy-regex |
+| fancy-regex | 0.20.2 | MIT | https://github.com/fancy-regex/fancy-regex |
 | find-msvc-tools | 0.1.9 | MIT OR Apache-2.0 | https://github.com/rust-lang/cc-rs |
 | fluent-uri | 0.4.1 | MIT | https://github.com/yescallop/fluent-uri-rs |
 | foldhash | 0.2.0 | Zlib | https://github.com/orlp/foldhash |
@@ -76,9 +76,9 @@ linked into every distributed binary.
 | indexmap | 2.14.0 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap |
 | itoa | 1.0.18 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
 | js-sys | 0.3.103 | MIT OR Apache-2.0 | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys |
-| jsonschema-regex | 0.60.2 | MIT | https://github.com/Stranger6667/jsonschema |
-| jsonschema-value | 0.60.2 | MIT | https://github.com/Stranger6667/jsonschema |
-| jsonschema | 0.60.2 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema-regex | 0.63.2 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema-value | 0.63.2 | MIT | https://github.com/Stranger6667/jsonschema |
+| jsonschema | 0.63.2 | MIT | https://github.com/Stranger6667/jsonschema |
 | libc | 0.2.186 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc |
 | libsqlite3-sys | 0.37.0 | MIT | https://github.com/rusqlite/rusqlite |
 | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/sunfishcode/linux-raw-sys |
@@ -87,7 +87,7 @@ linked into every distributed binary.
 | matchit | 0.8.4 | MIT AND BSD-3-Clause | https://github.com/ibraheemdev/matchit |
 | memchr | 2.8.3 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
 | micromap | 0.3.0 | MIT | https://github.com/yegor256/micromap |
-| mime | 0.3.17 | MIT OR Apache-2.0 | https://github.com/hyperium/mime |
+| mime | 0.3.18 | MIT OR Apache-2.0 | https://github.com/hyperium/mime |
 | mio | 1.2.2 | MIT | https://github.com/tokio-rs/mio |
 | multer | 3.1.0 | MIT | https://github.com/rwf2/multer |
 | num-bigint | 0.4.8 | MIT OR Apache-2.0 | https://github.com/rust-num/num-bigint |
@@ -112,10 +112,10 @@ linked into every distributed binary.
 | redox_syscall | 0.5.18 | MIT | https://gitlab.redox-os.org/redox-os/syscall |
 | ref-cast-impl | 1.0.25 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast |
 | ref-cast | 1.0.25 | MIT OR Apache-2.0 | https://github.com/dtolnay/ref-cast |
-| referencing | 0.60.2 | MIT | https://github.com/Stranger6667/jsonschema |
-| regex-automata | 0.4.18 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
-| regex-syntax | 0.8.11 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
-| regex | 1.13.0 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
+| referencing | 0.63.2 | MIT | https://github.com/Stranger6667/jsonschema |
+| regex-automata | 0.4.19 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
+| regex-syntax | 0.8.12 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
+| regex | 1.13.2 | MIT OR Apache-2.0 | https://github.com/rust-lang/regex |
 | rsqlite-vfs | 0.1.1 | MIT | registry+https://github.com/rust-lang/crates.io-index |
 | rusqlite | 0.39.0 | MIT | https://github.com/rusqlite/rusqlite |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
@@ -127,7 +127,7 @@ linked into every distributed binary.
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | serde_path_to_error | 0.1.20 | MIT OR Apache-2.0 | https://github.com/dtolnay/path-to-error |
-| serde_spanned | 1.1.2 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| serde_spanned | 1.1.3 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | serde_urlencoded | 0.7.1 | MIT/Apache-2.0 | https://github.com/nox/serde_urlencoded |
 | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
@@ -149,10 +149,10 @@ linked into every distributed binary.
 | tinyvec | 1.12.0 | Zlib OR Apache-2.0 OR MIT | https://github.com/Lokathor/tinyvec |
 | tokio-macros | 2.7.0 | MIT | https://github.com/tokio-rs/tokio |
 | tokio | 1.54.1 | MIT | https://github.com/tokio-rs/tokio |
-| toml_datetime | 1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
-| toml_parser | 1.1.5+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
-| toml | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
+| toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | https://github.com/toml-rs/toml |
 | tower-layer | 0.3.3 | MIT | https://github.com/tower-rs/tower |
 | tower-service | 0.3.3 | MIT | https://github.com/tower-rs/tower |
 | tower | 0.5.3 | MIT | https://github.com/tower-rs/tower |
@@ -211,7 +211,7 @@ Applies to:
 - linux-raw-sys 0.12.1 — LICENSE-APACHE
 - lock_api 0.4.14 — LICENSE-APACHE
 - log 0.4.33 — LICENSE-APACHE
-- mime 0.3.17 — LICENSE-APACHE
+- mime 0.3.18 — LICENSE-APACHE
 - num 0.4.3 — LICENSE-APACHE
 - num-bigint 0.4.8 — LICENSE-APACHE
 - num-complex 0.4.6 — LICENSE-APACHE
@@ -224,9 +224,9 @@ Applies to:
 - parking_lot_core 0.9.12 — LICENSE-APACHE
 - percent-encoding 2.3.2 — LICENSE-APACHE
 - pkg-config 0.3.33 — LICENSE-APACHE
-- regex 1.13.0 — LICENSE-APACHE
-- regex-automata 0.4.18 — LICENSE-APACHE
-- regex-syntax 0.8.11 — LICENSE-APACHE
+- regex 1.13.2 — LICENSE-APACHE
+- regex-automata 0.4.19 — LICENSE-APACHE
+- regex-syntax 0.8.12 — LICENSE-APACHE
 - rustix 1.1.6 — LICENSE-APACHE
 - scopeguard 1.2.0 — LICENSE-APACHE
 - signal-hook-registry 1.4.8 — LICENSE-APACHE
@@ -1298,9 +1298,9 @@ Applies to:
 - num-iter 0.1.46 — LICENSE-MIT
 - num-rational 0.4.2 — LICENSE-MIT
 - num-traits 0.2.19 — LICENSE-MIT
-- regex 1.13.0 — LICENSE-MIT
-- regex-automata 0.4.18 — LICENSE-MIT
-- regex-syntax 0.8.11 — LICENSE-MIT
+- regex 1.13.2 — LICENSE-MIT
+- regex-automata 0.4.19 — LICENSE-MIT
+- regex-syntax 0.8.12 — LICENSE-MIT
 
 SHA-256: `6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb`
 
@@ -2592,7 +2592,7 @@ SHA-256: `8dcec5569a9be5b0e086c80faed6f1aefa670af0ec29cecc2f714303096887e0`
 
 Applies to:
 
-- fancy-regex 0.19.2 — AUTHORS
+- fancy-regex 0.20.2 — AUTHORS
 
 SHA-256: `9b406e2bd4a1ad1aad8fe7f38c2326bc648d7f25f04bf4fdbcc05ee9e310a76a`
 
@@ -2611,7 +2611,7 @@ SHA-256: `9b406e2bd4a1ad1aad8fe7f38c2326bc648d7f25f04bf4fdbcc05ee9e310a76a`
 
 Applies to:
 
-- fancy-regex 0.19.2 — LICENSE
+- fancy-regex 0.20.2 — LICENSE
 
 SHA-256: `3bc70e239e91272782006c638fc0452a714d384224f11f0923036b7be07cf9b5`
 
@@ -4040,10 +4040,10 @@ SHA-256: `ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055`
 
 Applies to:
 
-- jsonschema 0.60.2 — LICENSE
-- jsonschema-regex 0.60.2 — Stranger6667-jsonschema-LICENSE
-- jsonschema-value 0.60.2 — Stranger6667-jsonschema-LICENSE
-- referencing 0.60.2 — LICENSE
+- jsonschema 0.63.2 — LICENSE
+- jsonschema-regex 0.63.2 — Stranger6667-jsonschema-LICENSE
+- jsonschema-value 0.63.2 — Stranger6667-jsonschema-LICENSE
+- referencing 0.63.2 — LICENSE
 
 SHA-256: `117829c3ca21efb132d81a44b55363d395ab8eea18526873bc828da4c0e5f038`
 
@@ -4572,7 +4572,7 @@ SHA-256: `9387c2d197e2370a740ca457dae1662c56de56b811ee4862024343961307f9bf`
 
 Applies to:
 
-- mime 0.3.17 — LICENSE-MIT
+- mime 0.3.18 — LICENSE-MIT
 
 SHA-256: `8b87502eddb2d7fa23d54ed2caf5681ab5fbbdc8eb553e8ade710240842f9097`
 
@@ -5505,7 +5505,7 @@ SHA-256: `efcfee7981ff72431fffb06925cad00a23dce079ed4354f61030ad5abdb78829`
 
 Applies to:
 
-- regex-syntax 0.8.11 — LICENSE-UNICODE
+- regex-syntax 0.8.12 — LICENSE-UNICODE
 
 SHA-256: `74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3`
 
@@ -5706,10 +5706,10 @@ SHA-256: `fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7`
 
 Applies to:
 
-- serde_spanned 1.1.2 — LICENSE-APACHE
-- toml 1.2.0+spec-1.1.0 — LICENSE-APACHE
-- toml_datetime 1.1.2+spec-1.1.0 — LICENSE-APACHE
-- toml_parser 1.1.5+spec-1.1.0 — LICENSE-APACHE
+- serde_spanned 1.1.3 — LICENSE-APACHE
+- toml 1.2.3+spec-1.1.0 — LICENSE-APACHE
+- toml_datetime 1.1.3+spec-1.1.0 — LICENSE-APACHE
+- toml_parser 1.1.7+spec-1.1.0 — LICENSE-APACHE
 - toml_writer 1.2.0+spec-1.1.0 — LICENSE-APACHE
 
 SHA-256: `05c58f1374a0ba16711c4f60552df215d72078d374bbd245ad438388c87c3573`
@@ -5920,10 +5920,10 @@ SHA-256: `05c58f1374a0ba16711c4f60552df215d72078d374bbd245ad438388c87c3573`
 
 Applies to:
 
-- serde_spanned 1.1.2 — LICENSE-MIT
-- toml 1.2.0+spec-1.1.0 — LICENSE-MIT
-- toml_datetime 1.1.2+spec-1.1.0 — LICENSE-MIT
-- toml_parser 1.1.5+spec-1.1.0 — LICENSE-MIT
+- serde_spanned 1.1.3 — LICENSE-MIT
+- toml 1.2.3+spec-1.1.0 — LICENSE-MIT
+- toml_datetime 1.1.3+spec-1.1.0 — LICENSE-MIT
+- toml_parser 1.1.7+spec-1.1.0 — LICENSE-MIT
 - toml_writer 1.2.0+spec-1.1.0 — LICENSE-MIT
 
 SHA-256: `6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6`
