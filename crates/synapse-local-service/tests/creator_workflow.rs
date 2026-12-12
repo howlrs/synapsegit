@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use synapse_core::Repository;
 use synapse_local_service::{
     BeginCreatorSessionRequest, BeginReuseCreatorSessionRequest, CompleteState, CreatorDecision,
-    CreatorDecisionRequest, CreatorSessionDetail, CreatorSessionState, ImageMediaType, ImageRole,
-    LocalService, MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT, PendingReviewState,
-    ProjectRegistration, creator_session_for_ref,
+    CreatorDecisionRequest, CreatorGenerationNote, CreatorSessionDetail, CreatorSessionState,
+    ImageMediaType, ImageRole, LocalService, MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT,
+    PendingReviewState, ProjectRegistration, creator_session_for_ref,
 };
 use synapse_sqlite::{RefUpdate, ReflogMetadata};
 
@@ -397,6 +397,110 @@ fn changed_live_heads_make_pending_authority_unavailable_without_retry() {
 }
 
 #[test]
+fn externally_moved_review_refs_are_never_overlaid_and_the_decision_stays_refused() {
+    for moved in ["decision", "proposal"] {
+        let temporary = TempDirectory::new();
+        let repository_path = temporary.directory("repository");
+        let service = service(&repository_path);
+        let pending = service
+            .begin_creator_session(
+                "project",
+                "server-instance-a",
+                begin_request(&temporary, "moved"),
+            )
+            .unwrap();
+        let base_head = service.list_creator_sessions("project").unwrap().sessions[0]
+            .decision_head
+            .clone()
+            .unwrap();
+        let (ref_name, review_head, other_head) = if moved == "decision" {
+            ("decision/creator/moved", &base_head, &pending.proposal_head)
+        } else {
+            (
+                "proposal/creator-agent/moved",
+                &pending.proposal_head,
+                &base_head,
+            )
+        };
+        let move_ref = |expected: &str, new_head: &str, at: i64| {
+            Repository::open(&repository_path)
+                .unwrap()
+                .update_ref(RefUpdate {
+                    ref_name,
+                    expected_head: Some(expected),
+                    new_head,
+                    metadata: ReflogMetadata::at(at),
+                })
+                .unwrap();
+        };
+        // Another writer moves one of the review's Refs.
+        move_ref(review_head, other_head, 500);
+
+        // Pages follow the moved Ref and show nothing from the review.
+        let row = service
+            .list_creator_sessions("project")
+            .unwrap()
+            .sessions
+            .pop()
+            .unwrap();
+        assert_ne!(row.state, CreatorSessionState::PendingReview, "{moved}");
+        let shown = if moved == "decision" {
+            row.decision_head
+        } else {
+            row.proposal_head
+        };
+        assert_eq!(shown.as_ref(), Some(other_head), "{moved}");
+        let status = service.project_status("project").unwrap();
+        assert_eq!(status.creator_session_counts.pending_review, 0, "{moved}");
+        assert!(
+            !matches!(
+                service.get_creator_session("project", "moved"),
+                Ok(CreatorSessionDetail::PendingReview(_))
+            ),
+            "{moved}"
+        );
+
+        let refused = service
+            .decide_creator_session(
+                "project",
+                "moved",
+                "server-instance-a",
+                decision(&pending.review_id, CreatorDecision::Adopt),
+            )
+            .unwrap_err();
+        assert_eq!(refused.code(), "creator_review_state_lost", "{moved}");
+
+        // Once a decision is refused, the refusal is final: moving the Ref
+        // back does not revive the review, and the refusal wrote nothing.
+        move_ref(other_head, review_head, 501);
+        let retried = service
+            .decide_creator_session(
+                "project",
+                "moved",
+                "server-instance-a",
+                decision(&pending.review_id, CreatorDecision::Adopt),
+            )
+            .unwrap_err();
+        assert_eq!(retried.code(), "creator_review_state_lost", "{moved}");
+        assert_ne!(
+            service.list_creator_sessions("project").unwrap().sessions[0].state,
+            CreatorSessionState::PendingReview,
+            "{moved}"
+        );
+        assert_eq!(
+            Repository::open(&repository_path)
+                .unwrap()
+                .refs()
+                .reflog()
+                .unwrap()
+                .len(),
+            4,
+            "{moved}"
+        );
+    }
+}
+
+#[test]
 fn dashboard_isolates_invalid_heads_from_other_sessions() {
     for mutation in ["non-decision", "missing", "corrupt"] {
         let temporary = TempDirectory::new();
@@ -562,6 +666,55 @@ fn process_restart_exposes_a_published_proposal_as_incomplete_without_reconstruc
         )
         .unwrap_err();
     assert_eq!(error.code(), "creator_review_state_lost");
+}
+
+#[test]
+fn restarted_incomplete_page_read_returns_the_generation_note_its_proposal_recorded() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("repository");
+    let note = CreatorGenerationNote {
+        tool: "Declared tool".into(),
+        model: "Declared model".into(),
+        prompt: "Keep the evening light".into(),
+        intent: "Compare the outline".into(),
+    };
+    let initial_service = service(&repository);
+    let mut noted = begin_request(&temporary, "noted-session");
+    noted.generation_note = Some(note.clone());
+    initial_service
+        .begin_creator_session("project", "server-instance-before-restart", noted)
+        .unwrap();
+    initial_service
+        .begin_creator_session(
+            "project",
+            "server-instance-before-restart",
+            begin_request(&temporary, "plain-session"),
+        )
+        .unwrap();
+    drop(initial_service);
+
+    let restarted = service(&repository);
+    let (detail, diagnostic, recorded) = restarted
+        .get_creator_session_with_diagnostic("project", "noted-session")
+        .unwrap();
+    assert!(matches!(detail, CreatorSessionDetail::Incomplete(_)));
+    assert!(diagnostic.is_some());
+    let recorded = recorded.expect("a verified interrupted proposal is read for display");
+    assert!(!recorded.unavailable);
+    assert_eq!(recorded.generation_note.as_ref(), Some(&note));
+    // The re-review confirmation shows the same recorded note.
+    let preview = restarted
+        .prepare_creator_reuse_source("project", "noted-session", "server-instance-after-restart")
+        .unwrap();
+    assert_eq!(preview.source_generation_note.as_ref(), Some(&note));
+
+    // A proposal recorded without a note still reads as having none.
+    let (_, _, plain) = restarted
+        .get_creator_session_with_diagnostic("project", "plain-session")
+        .unwrap();
+    let plain = plain.expect("a verified interrupted proposal is read for display");
+    assert!(!plain.unavailable);
+    assert_eq!(plain.generation_note, None);
 }
 
 #[test]

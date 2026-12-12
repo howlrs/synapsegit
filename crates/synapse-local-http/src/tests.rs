@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 use synapse_creator::{
-    CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session,
+    CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session_with_note,
     run_creator_session,
 };
 use synapse_local_service::{
@@ -28,8 +28,8 @@ use crate::default_names::{
     DatedSuggestions, MAX_ARCHIVE_NAME_PROBES, suggest_archive_name, suggest_session_name, utc_date,
 };
 use crate::handlers::{
-    MAX_DECISION_JSON_BYTES, decision_success_response, run_blocking_after_acquire,
-    valid_operation_id,
+    MAX_DECISION_JSON_BYTES, ReuseRequest, decision_success_response, parse_json_object,
+    run_blocking_after_acquire, valid_operation_id,
 };
 use crate::security::SecurityPolicy;
 use crate::staging::{MAX_CREATOR_FILE_BYTES, StagingDirectory, is_session_slug};
@@ -38,7 +38,7 @@ use crate::state::{
     MAX_BLOCKING_OPERATIONS_PER_PROJECT, MAX_OPERATION_ENTRIES, OperationRegistry,
     OperationRegistryError,
 };
-use crate::templates::APP_JS;
+use crate::templates::{APP_ICON, APP_JS};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -471,6 +471,14 @@ async fn project_page_keeps_valid_sessions_visible_when_a_decision_object_is_mis
 }
 
 fn test_app_with_incomplete() -> (TestDirectory, Router, IncompleteFixture) {
+    test_app_with_incomplete_note(None)
+}
+
+/// A proposal published by a process that stopped before review: the
+/// restarted service sees it as an incomplete session.
+fn test_app_with_incomplete_note(
+    note: Option<&synapse_creator::CreatorGenerationNote>,
+) -> (TestDirectory, Router, IncompleteFixture) {
     let directory = TestDirectory::new();
     let repository = directory.0.join("repository");
     fs::create_dir(&repository).unwrap();
@@ -480,15 +488,18 @@ fn test_app_with_incomplete() -> (TestDirectory, Router, IncompleteFixture) {
     fs::write(&original, b"\x89PNG\r\n\x1a\nincomplete-original").unwrap();
     fs::write(&current, b"\x89PNG\r\n\x1a\nincomplete-current").unwrap();
     fs::write(&ai_output, b"\x89PNG\r\n\x1a\nincomplete-ai-output").unwrap();
-    let pending = begin_creator_session(&CreatorBeginOptions {
-        repository: repository.clone(),
-        session: "incomplete-session".into(),
-        original_image: original,
-        current_image: current,
-        ai_output,
-        subject_label: "Incomplete HTTP fixture".into(),
-        creator_name: "Test creator".into(),
-    })
+    let pending = begin_creator_session_with_note(
+        &CreatorBeginOptions {
+            repository: repository.clone(),
+            session: "incomplete-session".into(),
+            original_image: original,
+            current_image: current,
+            ai_output,
+            subject_label: "Incomplete HTTP fixture".into(),
+            creator_name: "Test creator".into(),
+        },
+        note,
+    )
     .unwrap();
     let receipt = pending.receipt().clone();
     let fixture = IncompleteFixture {
@@ -1126,6 +1137,9 @@ async fn incomplete_session_diagnostics_are_read_only_structured_and_rendered() 
     let page = std::str::from_utf8(&page).unwrap();
     assert!(page.contains("セッションは未完了です"), "{page}");
     assert!(page.contains("新しいセッションでレビューできます"));
+    // This proposal was recorded without a generation note.
+    assert!(page.contains("生成メモなし"));
+    assert!(!page.contains("data-generation-note"));
     assert!(!page.contains("引き継いだレビューは現在利用できません"));
     assert!(page.contains("data-synapse-comparison"));
     assert!(page.contains("data-synapse-compare-open"));
@@ -2040,7 +2054,7 @@ async fn decision_rejects_non_exact_content_type_unknown_fields_and_oversize_jso
 }
 
 #[tokio::test]
-async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
+async fn decision_rejects_positional_json_and_duplicate_fields_without_consuming_the_review() {
     let (_directory, app) = test_app();
     let boundary = "synapse-positional-pin-boundary";
     let begin = app
@@ -2070,29 +2084,44 @@ async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
         }],
     });
 
-    for annotations in [
-        serde_json::json!([
-            valid_annotations["format"].clone(),
-            valid_annotations["pins"].clone(),
-        ]),
+    // Valid JSON apart from the repeated key, so only duplicate-field
+    // rejection can refuse it.
+    let duplicate_disposition = format!(
+        r#"{{"review_id":{},"disposition":"defer","disposition":"adopt"}}"#,
+        serde_json::to_string(&review_id).unwrap()
+    );
+    assert!(serde_json::from_str::<serde_json::Value>(&duplicate_disposition).is_ok());
+    // Without the object check, Serde reads this array as a decision.
+    let positional_decision = serde_json::json!([null, review_id, "adopt", null]).to_string();
+    assert!(
+        serde_json::from_str::<synapse_local_service::CreatorDecisionRequest>(&positional_decision)
+            .is_ok()
+    );
+    for body in [
+        duplicate_disposition,
+        positional_decision,
         serde_json::json!({
-            "format": "synapsegit-creator-decision-pins-v1",
-            "pins": [["ai_output", ai_output_blob_oid.clone(), 123456, 654321, "Private pin"]]
-        }),
+            "review_id": review_id,
+            "disposition": "adopt",
+            "annotations": [valid_annotations["format"], valid_annotations["pins"]],
+        })
+        .to_string(),
+        serde_json::json!({
+            "review_id": review_id,
+            "disposition": "adopt",
+            "annotations": {
+                "format": "synapsegit-creator-decision-pins-v1",
+                "pins": [["ai_output", ai_output_blob_oid, 123456, 654321, "Private pin"]],
+            },
+        })
+        .to_string(),
     ] {
         let rejected = app
             .clone()
             .oneshot(unsafe_api_request(
                 decision_path,
                 "application/json",
-                Body::from(
-                    serde_json::to_vec(&serde_json::json!({
-                        "review_id": review_id.clone(),
-                        "disposition": "adopt",
-                        "annotations": annotations,
-                    }))
-                    .unwrap(),
-                ),
+                Body::from(body),
             ))
             .await
             .unwrap();
@@ -2143,6 +2172,105 @@ async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
 }
 
 #[tokio::test]
+async fn other_json_write_requests_reject_positional_bodies() {
+    let (_directory, app) = test_app();
+    let maintenance_detail =
+        "The maintenance JSON is invalid or contains an unknown or duplicate field.";
+    // Each array must be one that Serde's derived deserializer would read
+    // positionally; otherwise the case would not test the object check.
+    fn reads<T: serde::de::DeserializeOwned>(body: &str) -> bool {
+        serde_json::from_str::<T>(body).is_ok()
+    }
+    for (path, body, detail, positional) in [
+        (
+            "/operations/fsck",
+            r#"["demo"]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ProjectConfirmation> as fn(&str) -> bool,
+        ),
+        (
+            "/archive-exports",
+            r#"["nightly","demo"]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ArchiveExportRequest>,
+        ),
+        (
+            "/archive-restores",
+            r#"["nightly","demo",true]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ArchiveRestoreRequest>,
+        ),
+        (
+            "/creator-sessions/render-session/reuse",
+            r#"["confirmation","reuse-check","Creator","Subject"]"#,
+            "The reuse request is invalid or contains unknown fields.",
+            reads::<ReuseRequest>,
+        ),
+        (
+            "/import-inbox/stages/test-stage/creator-sessions",
+            r#"["inbox-check","Subject","Creator",null]"#,
+            "The staged import JSON is invalid or contains an unknown or duplicate field.",
+            reads::<synapse_local_service::BeginStagedImportInboxRequest>,
+        ),
+        (
+            "/presentation-sidecars",
+            r#"["render-session",null,null,null,null,null,null,null,null,null]"#,
+            "The presentation JSON is invalid or contains an unknown or duplicate field.",
+            reads::<synapse_local_service::PresentationSidecarRequest>,
+        ),
+    ] {
+        assert!(positional(body), "{path} fixture is not a positional body");
+        let response = app
+            .clone()
+            .oneshot(unsafe_api_request(
+                &format!("/api/v1/projects/demo{path}"),
+                "application/json",
+                Body::from(body),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        let problem: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(problem["code"], "local_request_denied", "{path}");
+        assert_eq!(problem["detail"], detail, "{path}");
+    }
+}
+
+#[test]
+fn json_request_bodies_must_be_objects_after_json_whitespace() {
+    #[derive(Debug, serde::Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Probe {
+        name: String,
+    }
+    assert_eq!(
+        parse_json_object::<Probe>(b" \t\r\n{\"name\":\"a\"}").unwrap(),
+        Probe { name: "a".into() }
+    );
+    for body in [
+        &b"[\"a\"]"[..],
+        b" [\"a\"]",
+        b"null",
+        b"\"a\"",
+        b"1",
+        b"true",
+        b"",
+        b"   ",
+        b"{\"name\":\"a\",\"name\":\"b\"}",
+        b"{\"name\":\"a\",\"extra\":1}",
+        b"{\"name\":\"a\"} {}",
+    ] {
+        assert!(
+            parse_json_object::<Probe>(body).is_err(),
+            "{:?}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}
+
+#[tokio::test]
 async fn bootstrap_is_non_cacheable_and_contains_only_the_process_token() {
     let (_directory, app) = test_app();
     let response = app
@@ -2161,6 +2289,63 @@ async fn bootstrap_is_non_cacheable_and_contains_only_the_process_token() {
     let html = std::str::from_utf8(&body).unwrap();
     assert!(html.contains(&"a".repeat(64)));
     assert!(!html.contains("repository_path"));
+}
+
+#[tokio::test]
+async fn pages_link_the_project_icon_and_it_is_served_as_a_static_svg() {
+    let (_directory, app) = test_app();
+    let page = app
+        .clone()
+        .oneshot(request("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let html = to_bytes(page.into_body(), 2 * 1024 * 1024).await.unwrap();
+    let html = std::str::from_utf8(&html).unwrap();
+    assert!(html.contains(r#"<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">"#));
+    assert!(html.contains(r#"<img class="brand__mark" src="/assets/icon.svg" alt="""#));
+
+    let response = app
+        .oneshot(request("/assets/icon.svg").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        response.headers().get(header::CACHE_CONTROL).unwrap(),
+        "public, max-age=0, must-revalidate"
+    );
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    assert_eq!(body, APP_ICON.as_bytes());
+    // A static mark: nothing in it may load, run, or reference anything else.
+    for forbidden in [
+        "<script",
+        "href",
+        "url(",
+        "<style",
+        "<foreignObject",
+        "<image",
+    ] {
+        assert!(!APP_ICON.contains(forbidden), "icon contains {forbidden}");
+    }
+}
+
+#[test]
+fn embedded_icon_matches_the_documented_brand_master() {
+    let master =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/assets/brand/synapsegit-icon.svg");
+    assert_eq!(
+        fs::read(&master).unwrap(),
+        APP_ICON.as_bytes(),
+        "crates/synapse-local-http/assets/icon.svg must be a byte-identical copy of {}",
+        master.display()
+    );
 }
 
 #[tokio::test]
@@ -3555,6 +3740,168 @@ async fn generation_tool_and_model_stay_outside_the_collapsed_prompt_and_intent(
             if lang == "ja" {
                 assert_no_application_english(&html);
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn interrupted_session_page_shows_the_generation_note_its_proposal_recorded() {
+    let note = synapse_creator::CreatorGenerationNote {
+        tool: "Interrupted tool".into(),
+        model: "Interrupted model".into(),
+        prompt: "Keep the evening light".into(),
+        intent: "Compare the outline".into(),
+    };
+    let (_directory, app, _) = test_app_with_incomplete_note(Some(&note));
+    for (cookie, incomplete, no_note) in [
+        (
+            "synapse_local_lang=ja",
+            "セッションは未完了です",
+            "生成メモなし",
+        ),
+        (
+            "synapse_local_lang=en",
+            "This session is incomplete",
+            "No generation note",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                request("/projects/demo/creator-sessions/incomplete-session")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        let page = std::str::from_utf8(&body).unwrap();
+        assert!(page.contains(incomplete), "{cookie}");
+        assert!(page.contains("data-generation-note"), "{cookie}");
+        for value in [
+            "Interrupted tool",
+            "Interrupted model",
+            "Keep the evening light",
+            "Compare the outline",
+        ] {
+            assert!(page.contains(value), "{cookie}: {value}");
+        }
+        assert!(!page.contains(no_note), "{cookie}");
+    }
+
+    // The note stays out of the JSON session API, whose shape is unchanged.
+    let api = app
+        .clone()
+        .oneshot(
+            request("/api/v1/projects/demo/creator-sessions/incomplete-session")
+                .header("x-synapse-local-token", "a".repeat(64))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api.status(), StatusCode::OK);
+    let api = to_bytes(api.into_body(), 64 * 1024).await.unwrap();
+    let api = std::str::from_utf8(&api).unwrap();
+    assert!(api.contains(r#""state":"incomplete""#), "{api}");
+    for value in [
+        "Interrupted tool",
+        "Interrupted model",
+        "Keep the evening light",
+        "Compare the outline",
+        "generation_note",
+    ] {
+        assert!(!api.contains(value), "{value}");
+    }
+
+    // The re-review confirmation reads the same record and shows the same note.
+    let reuse = app
+        .oneshot(
+            request("/projects/demo/creator-sessions/incomplete-session/reuse")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reuse.status(), StatusCode::OK);
+    let reuse = to_bytes(reuse.into_body(), 4 * 1024 * 1024).await.unwrap();
+    assert!(
+        std::str::from_utf8(&reuse)
+            .unwrap()
+            .contains("Keep the evening light")
+    );
+}
+
+#[test]
+fn incomplete_page_says_no_note_only_after_reading_the_recorded_proposal() {
+    use askama::Template as _;
+
+    let read = |unavailable| synapse_local_service::CreatorReuseReferenceContext {
+        kind: "interrupted_pending".into(),
+        unavailable,
+        deferred_rationale: None,
+        generation_note: None,
+        annotations: None,
+    };
+    for locale in crate::i18n::Locale::ALL {
+        let m = locale.messages();
+        let (no_note, could_not_load) = if locale.is_ja() {
+            ("生成メモなし", "生成メモを取得できませんでした。")
+        } else {
+            (
+                "No generation note",
+                "The generation note could not be loaded.",
+            )
+        };
+        // A failed read and a missing read are both unknown, never "no note".
+        // Only a completed read that found nothing may say so.
+        for (recorded, expected, absent) in [
+            (Some(read(true)), could_not_load, no_note),
+            (None, could_not_load, no_note),
+            (Some(read(false)), no_note, could_not_load),
+        ] {
+            let detail = synapse_local_service::CreatorSessionDetail::Incomplete(Box::new(
+                synapse_local_service::IncompleteCreatorSession {
+                    state: synapse_local_service::IncompleteState::Incomplete,
+                    snapshot: synapse_local_service::SnapshotContext {
+                        watermark: "sha256:00".into(),
+                        ref_count: 2,
+                        projection_source_fingerprint: None,
+                    },
+                    session: "interrupted".into(),
+                    recovery_supported: true,
+                    reuse_source: None,
+                    diagnostic: String::new(),
+                },
+            ));
+            let case = format!("{}: {recorded:?}", locale.code());
+            let view = crate::views::SessionPageView::new(
+                m,
+                "demo",
+                "interrupted",
+                detail,
+                None,
+                recorded,
+            );
+            let html = crate::templates::SessionTemplate::from_view(
+                m,
+                "token",
+                "demo",
+                "Demo",
+                "interrupted",
+                &view,
+                &[],
+            )
+            .render()
+            .unwrap();
+            assert!(html.contains("generation-note-heading"), "{case}");
+            assert!(html.contains(expected), "{case}");
+            assert!(!html.contains(absent), "{case}");
+            assert!(!html.contains("data-generation-note"), "{case}");
         }
     }
 }

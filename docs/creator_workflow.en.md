@@ -201,11 +201,13 @@ and reuse does not establish a new observation or prove a shared physical
 subject.
 
 An interrupted proposal that can be verified, or a completed Defer, can also
-start a separate fresh review using its recorded three images. The old
-decision stays fixed. Source lineage is private and survives ordinary archive
-export and restore. The frozen public v1 format refuses a reused or re-review
-session, including a whole-project export containing one; select a complete,
-non-derived session with `--session` for a compatible existing v1 export.
+start a separate fresh review using its recorded three images. The page of
+such an interrupted session also shows the generation note recorded with its
+proposal. The old decision stays fixed. Source lineage is private and
+survives ordinary archive export and restore. The frozen public v1 format
+refuses a reused or re-review session, including a whole-project export
+containing one; select a complete, non-derived session with `--session` for a
+compatible existing v1 export.
 
 For a Defer re-review, the confirmation and new-review page show the original
 generation note, Defer rationale, and decision pins as reference only. They
@@ -311,6 +313,21 @@ If you have a good copy of the damaged data, you can put back just that data.
 Only data whose content hash exactly matches the record is used. An image you edited or exported again is different data, so it is not used. Decisions, reasons, history, and Refs do not change, and no new record is created. The damaged file is not deleted: it moves to `cas/quarantine/`. Data whose deletion is recorded by a Tombstone is not brought back. The copies you give are checked for such records too: if one is found, the data is not restored and a `warning:` says so. If that deletion is real, add its record as the `repair` section of the CLI reference describes. If a damaged Record has no copy, it might be such a deletion record, so nothing is restored; if a `warning:` says so, give a copy of that Record. If a deletion record is gone from the repository with no trace and is not in your copies either, SynapseGit cannot see it and may bring that data back.
 
 Without a good copy, the data cannot be put back. A damaged `refs.sqlite3` is also outside `repair`: use `synapse restore` from an archive into a new repository. To be ready for both, save a `synapse export` archive somewhere else at each milestone.
+
+## If export says the repository is busy
+
+`synapse present export` reads the repository's Ref database, `refs.sqlite3`, only while no SynapseGit process has it open. While one does, SQLite keeps `refs.sqlite3-wal` and `refs.sqlite3-shm`, or `refs.sqlite3-journal`, beside it, and export stops with `read_only_source_busy`. These files can hold committed changes that are not yet in `refs.sqlite3`, such as a review's proposal. Never delete them by hand.
+
+1. Stop every program that uses the repository's database, and run the export again. That means SynapseGit processes, including `synapse serve` and commands that only read the repository, any SQLite tool, and a service manager that could restart the server. On Linux and macOS, Ctrl-C, SIGTERM, or SIGHUP (closing its terminal) closes `synapse serve` cleanly. It waits up to 10 seconds for open requests. A second Ctrl-C, SIGTERM, or SIGHUP ends that wait, but repository work that has already started always finishes first. A review still waiting for a decision is kept as incomplete with its proposal saved, and the server says how many there were. After restarting, open each such session and choose **Review this proposal in a new session** (see [Try another candidate or review one again](#try-another-candidate-or-review-one-again)).
+2. If the files are still there while none of those programs runs, check where they came from. Continue only if this repository's own SynapseGit process stopped abruptly: `kill -9`, a crash, or a power loss.
+3. Keep every program from step 1 stopped from now until you finish: through this copy, the `fsck`, and any undo in step 5. Copy `refs.sqlite3` together with every `refs.sqlite3-*` file to a safe place.
+4. Run `synapse fsck <repo>` once. It opens and closes the repository normally, so SQLite moves the committed changes into `refs.sqlite3`, or undoes an unfinished change kept in `refs.sqlite3-journal`, and removes the files. `fsck` never creates a repository: a mistyped path fails with `repository_not_found`.
+5. Check the result, in this order. If `fsck` fails or does not print `issues=0`, stop there and run nothing else on the repository. Only after `issues=0`, run `synapse creator-list <repo>`: it must list the sessions you expect, and a review that was waiting for a decision is listed as incomplete. If it does not, stop there too.
+
+   If either check stopped you, put the saved files back. First remove `refs.sqlite3` and every `refs.sqlite3-*` file now in the repository. Then copy, not move, the saved `refs.sqlite3` and `refs.sqlite3-*` files from step 3 back into it, so the saved copy stays intact and no new file is left beside the old database. Then restore a `synapse export` archive into a new repository with `synapse restore`, or ask for help. The `fsck` hint to run `synapse repair` does not apply here.
+6. Run the export again.
+
+If the files came from copying or restoring a repository by hand, for example a `refs.sqlite3-wal` taken from another copy, do not run `fsck`: SQLite would apply that file to this database without an error and replace its Refs. Restore a `synapse export` archive into a new repository with `synapse restore` instead, as for a damaged `refs.sqlite3` in [Put a damaged record back](#put-a-damaged-record-back).
 
 ## What stays private
 

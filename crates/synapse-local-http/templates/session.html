@@ -99,7 +99,7 @@
 <section class="card" aria-labelledby="generation-note-heading">
   <h2 id="generation-note-heading">{{ m.session.note_heading }}</h2>
   <p class="field__hint">{{ m.session.note_hint }}</p>
-  {% if generation_note.is_empty() %}<p>{{ m.session.no_note }}</p>{% else %}<p class="decision-rationale" data-generation-note>{{ generation_note }}</p>{% endif %}
+  {% if generation_note_unavailable %}<p>{{ m.session.note_unavailable }}</p>{% else if generation_note.is_empty() %}<p>{{ m.session.no_note }}</p>{% else %}<p class="decision-rationale" data-generation-note>{{ generation_note }}</p>{% endif %}
 </section>
 
 <section aria-labelledby="images-heading" data-synapse-comparison>
