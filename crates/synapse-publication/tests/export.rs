@@ -1089,7 +1089,7 @@ fn fails_closed_on_uncheckpointed_sqlite_sidecar_without_partial_output() {
 
 #[cfg(unix)]
 #[test]
-fn rejects_symlink_destination_parent_without_touching_target() {
+fn rejects_symlink_destination_parent_and_names_the_resolved_path() {
     use std::os::unix::fs::symlink;
 
     let temporary = TempDirectory::new();
@@ -1108,12 +1108,67 @@ fn rejects_symlink_destination_parent_without_touching_target() {
         replace: false,
     })
     .unwrap_err();
-    assert!(matches!(error, PublicationError::UnsafePath(_)));
+    assert_eq!(error.code(), "unsafe_path");
+    let PublicationError::UnsafePath(message) = &error else {
+        panic!("unexpected symlinked parent error: {error:?}");
+    };
+    // The message names the link, where it points, and the path to pass
+    // instead, so the person can act without guessing.
+    assert_eq!(
+        message,
+        &format!(
+            "publication parent contains a symlink component: {} -> {}; if {} is where you meant, pass that resolved path instead, or keep publication inputs and outputs under your home folder",
+            linked_parent.display(),
+            real_parent.display(),
+            real_parent.join("bundle").display()
+        )
+    );
     assert_eq!(
         fs::read(real_parent.join("sentinel")).unwrap(),
         b"unchanged"
     );
     assert!(!real_parent.join("bundle").exists());
+
+    // The resolved path from the message is accepted.
+    let receipt = export_bundle(&ExportOptions {
+        projection: projection_options(temporary.join("repo")),
+        destination: real_parent.join("bundle"),
+        target: OutputTarget::Github,
+        locale: None,
+        replace: false,
+    })
+    .unwrap();
+    assert_eq!(receipt.destination, real_parent.join("bundle"));
+    verify_bundle(real_parent.join("bundle")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_parent_without_a_resolvable_path_still_names_the_link() {
+    let temporary = TempDirectory::new();
+    create_three_decision_fixture(&temporary.0);
+    let dangling = temporary.join("dangling-parent");
+    std::os::unix::fs::symlink("missing", &dangling).unwrap();
+
+    let error = export_bundle(&ExportOptions {
+        projection: projection_options(temporary.join("repo")),
+        destination: dangling.join("nested").join("bundle"),
+        target: OutputTarget::Github,
+        locale: None,
+        replace: false,
+    })
+    .unwrap_err();
+    let PublicationError::UnsafePath(message) = &error else {
+        panic!("unexpected dangling parent error: {error:?}");
+    };
+    assert_eq!(
+        message,
+        &format!(
+            "publication parent contains a symlink component: {} -> missing; pass a path without symlinks, or keep publication inputs and outputs under your home folder",
+            dangling.display()
+        )
+    );
+    assert!(!temporary.join("missing").exists());
 }
 
 #[cfg(unix)]

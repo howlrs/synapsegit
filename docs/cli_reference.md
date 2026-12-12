@@ -124,6 +124,13 @@ repository自身またはその子directoryにできず、parentは既存のreal
 なければならない。生成fileを同じparent内のstaging directoryへ書込み・syncした後、対応platformでは
 atomic no-replaceで公開する。
 
+destinationと`--presentation`のfileは、parentまでのpathにsymlinkを一つも含められない。macOSの`/tmp`と
+`/var`（`mktemp -d`の作成先）もsymlinkである。相対pathはcurrent directoryの実体pathに結合して検査し、
+検査前に入力pathを解決しない（解決後のpathにはsymlinkが残らず、検査の意味がなくなるため）。拒否時の
+`unsafe_path`は、最初に見つけたsymlinkとそのlink先、解決できた場合は解決後のpathを示す。解決後の
+pathが意図した場所であればそれを渡し、そうでなければ入出力をhome directory配下に置く。`preview`はparentまでのpathを
+検査せず、bundle directory自体とその中のsymlinkだけを拒否する。
+
 - CLIが発見するcomplete／incomplete creator sessionは合計最大100件で、超過は拒否する。
   `--session <id>`を指定しても、このrepository-wide discovery boundは緩和しない。
 - `--session <id>`は一sessionだけを選ぶ。省略時はboundedに発見したcomplete sessionを対象にし、

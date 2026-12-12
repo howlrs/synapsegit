@@ -248,7 +248,7 @@ pub fn load_presentation(path: impl AsRef<Path>) -> Result<PresentationInput> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    reject_symlink_components(parent)?;
+    reject_symlink_components(parent, path.file_name(), "presentation sidecar parent")?;
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| PublicationError::io("inspect presentation sidecar", path, error))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -1664,7 +1664,7 @@ fn validate_export_paths(
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    reject_symlink_components(parent)?;
+    reject_symlink_components(parent, destination.file_name(), "publication parent")?;
     require_real_directory(parent, "publication parent")?;
     let source = fs::canonicalize(source)
         .map_err(|error| PublicationError::io("canonicalize source repository", source, error))?;
@@ -1684,13 +1684,28 @@ fn validate_export_paths(
     Ok((destination, replace_existing))
 }
 
-fn reject_symlink_components(path: &Path) -> Result<()> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
+/// Refuse `parent` when any of its existing components is a symbolic link.
+///
+/// A link in the parent path can send a write or a sidecar read somewhere the
+/// person did not name, and in a folder others can write it can be swapped
+/// between this check and the write. Every such link is refused, including
+/// links the OS owns such as macOS `/tmp` and `/var`; instead of allowing
+/// them, the error names the link and the resolved path so the person can
+/// choose a path deliberately.
+///
+/// The check walks `parent` as given; a relative path is joined to the
+/// current directory, which the OS reports without symbolic links. It never
+/// resolves `parent` first: a resolved path has no links left, so checking it
+/// would accept every link this rule exists to refuse. `label` names the
+/// directory in the message, and `name`, the final component of the refused
+/// path, completes the resolved path the message suggests.
+fn reject_symlink_components(parent: &Path, name: Option<&OsStr>, label: &str) -> Result<()> {
+    let absolute = if parent.is_absolute() {
+        parent.to_path_buf()
     } else {
         std::env::current_dir()
             .map_err(|error| PublicationError::io("read current directory", ".", error))?
-            .join(path)
+            .join(parent)
     };
     let mut current = PathBuf::new();
     for component in absolute.components() {
@@ -1702,13 +1717,36 @@ fn reject_symlink_components(path: &Path) -> Result<()> {
             PublicationError::io("inspect publication parent component", &current, error)
         })?;
         if metadata.file_type().is_symlink() {
-            return Err(PublicationError::UnsafePath(format!(
-                "publication parent contains a symlink component: {}",
-                current.display()
-            )));
+            return Err(symlinked_parent_error(label, &current, &absolute, name));
         }
     }
     Ok(())
+}
+
+/// Explain a refusal from `reject_symlink_components` so that a person or an
+/// agent can act on it. The path is already refused: the link target and the
+/// resolved path are read only for this message and never decide anything.
+/// macOS `/tmp` and `/var` are such links, and `mktemp -d` returns paths
+/// under `/var`.
+fn symlinked_parent_error(
+    label: &str,
+    link: &Path,
+    parent: &Path,
+    name: Option<&OsStr>,
+) -> PublicationError {
+    let mut message = format!("{label} contains a symlink component: {}", link.display());
+    if let Ok(target) = fs::read_link(link) {
+        message.push_str(&format!(" -> {}", target.display()));
+    }
+    match (fs::canonicalize(parent), name) {
+        (Ok(resolved), Some(name)) => message.push_str(&format!(
+            "; if {} is where you meant, pass that resolved path instead, or",
+            resolved.join(name).display()
+        )),
+        _ => message.push_str("; pass a path without symlinks, or"),
+    }
+    message.push_str(" keep publication inputs and outputs under your home folder");
+    PublicationError::UnsafePath(message)
 }
 
 struct PublicationCommit {
