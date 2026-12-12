@@ -217,6 +217,7 @@ adopt, reject, or defer on the person's behalf.
 | `creator_session_not_found` | List the sessions with `synapse creator-list`. |
 | `creator_session_exists` / `creator_session_incomplete` | Choose a new session name. History is never rewritten. |
 | `resource_limit` | A file or repository limit was reached; report it to the person. |
+| `unsafe_path` | A path was refused for safety. If the message names a symbolic link above the folder, such as macOS `/tmp` or the `/var` folder from `mktemp -d`, use a folder under the home folder, or pass the resolved path the message shows when it is where you meant. |
 | `storage_error` | Check the paths and permissions; report it if it persists. |
 | `fsck_failed` | Stop and report it. Do not edit the repository. If the person points you to a good copy, `synapse repair REPO --from PATH` puts damaged objects back without changing history. |
 

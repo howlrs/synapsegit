@@ -57,6 +57,12 @@ impl fmt::Display for CliError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(message) => formatter.write_str(message),
+            // Only `present export` reaches this, and it has `--replace`; the
+            // library message also serves callers without that option.
+            Self::Publication(error @ PublicationError::DestinationExists(_)) => write!(
+                formatter,
+                "{error}; to update a bundle made by an earlier export, add --replace"
+            ),
             Self::Publication(error) => error.fmt(formatter),
             Self::Stdout(source) => write!(formatter, "write standard output: {source}"),
         }

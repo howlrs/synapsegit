@@ -7,12 +7,42 @@ milestone.
 
 ## [Unreleased]
 
+### Added
+
+- SynapseGit has a project icon: an S-shaped line that joins an open circle
+  (an AI candidate nobody has decided on yet) to a filled circle (a recorded
+  human decision). The local app shows it beside the product name and as the
+  browser tab icon, served from `/assets/icon.svg`; it replaces the "SG"
+  letters in the header. The source is `docs/assets/brand/synapsegit-icon.svg`,
+  a static SVG with no script, font, or external reference.
+  `docs/distribution.md` describes where it is used and how to display it.
+  Like the name, the icon is not licensed for other uses: LICENSE Section 4(g)
+  requires the rights holders' written permission.
+
 ### Changed
 
-- Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
+- Updated `jsonschema` 0.60.2 → 0.63.2, `toml` 1.1.8 → 1.2.3, `mime` 0.3.17 →
+  0.3.18, and compatible transitive crates, and regenerated
+  `THIRD_PARTY_NOTICES.md`. `rusqlite` stays at 0.39.0 because 0.41 through
+  0.43 need Rust 1.89 and the workspace remains on 1.88.
+- When `synapse present export` refuses an output folder or a
+  `presentation.toml` because a folder above it is a symbolic link, the
+  `unsafe_path` message now names the link, where it points, and the resolved
+  path to use instead, and suggests keeping publication files under the home
+  folder. On macOS `/tmp` and `/var` are such links, and `mktemp -d` returns a
+  folder under `/var`, so AI agents often hit this refusal with no hint of
+  what to do. The paths that are refused, and the error code, are unchanged;
+  the resolved path is read only to write the message (#183). When the output
+  folder already exists, the `destination_exists` message now says that
+  `--replace` updates a bundle made by an earlier export.
 
 ### Fixed
 
+- The localhost API now requires JSON objects when recording a Human Decision,
+  reusing a session, starting a staged Inbox review, running `fsck`, exporting
+  or restoring an archive, or preparing presentation text. These requests used
+  to interpret JSON array elements as fields in order. An array now returns
+  the same `local_request_denied` error as malformed JSON.
 - Opening a project's pages while an import into it is finishing no longer
   loses the new review. A project page, session list, or session page loaded
   at that moment could make later pages stop showing the review as waiting for
