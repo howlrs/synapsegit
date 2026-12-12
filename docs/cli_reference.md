@@ -225,7 +225,7 @@ synapse present preview public-view
 synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]
 ```
 
-次の2点はv1.5.0より新しいbuildの動作である。
+次の2点はv1.6.0以降の動作である。
 
 - `--project`、`--label`、`--import-root`をどれも指定しない場合（引数なしの`synapse serve`など）は、serverを起動せず、
   次の操作の案内をstderrへ出す。1行目は`synapse serve: no --project folder was given, so the server did not start.`

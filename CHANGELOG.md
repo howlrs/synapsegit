@@ -7,6 +7,8 @@ milestone.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-12
+
 ### Added
 
 - SynapseGit has a project icon: an S-shaped line that joins an open circle
@@ -108,7 +110,8 @@ milestone.
   again in a new session. A stop requested during startup takes effect once the
   server has started, instead of interrupting the creation of a repository.
   Closing the terminal now stops a server started with `nohup` as well; to
-  keep one running, use `tmux`, `screen`, `setsid`, or a service manager.
+  keep one running, use `tmux`, `screen`, or a service manager; on Linux,
+  `setsid` also works.
   `kill -9` or a crash still cannot close the repository.
 - The `read_only_source_busy` message says what to do. Stop every program that
   uses the repository's database: SynapseGit, SQLite tools, and a service
@@ -1195,7 +1198,8 @@ First Stage 0 preview.
   2026-07-15, the rights holders offer v0.1.0 under the current custom
   source-available license; the original archive remains unchanged.
 
-[Unreleased]: https://github.com/howlrs/synapsegit/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/howlrs/synapsegit/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/howlrs/synapsegit/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/howlrs/synapsegit/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/howlrs/synapsegit/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/howlrs/synapsegit/compare/v1.2.0...v1.3.0

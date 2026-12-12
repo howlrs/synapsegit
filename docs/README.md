@@ -14,7 +14,7 @@
 <summary>配布版と開発用ライブラリの技術概要</summary>
 
 このディレクトリは、SynapseGit Core を「試す」「評価する」「実装する」ための入口である。
-現在の状態は **v1.5.0 stable release / v1形式は凍結済み**。OID・schema・local repository の縦断経路に加え、
+現在の状態は **v1.6.0 stable release / v1形式は凍結済み**。OID・schema・local repository の縦断経路に加え、
 ordered Observationのprimary Blob OIDだけを比べるdeterministic byte-identity baselineが動作する。
 capture client、pixel-level registration／差分解析はまだ実装されていない。`synapse-creator`とCLIの
 `creator-run`／`creator-report`は、original／current／AI outputの3画像から手書きJSONなしで履歴を作る
@@ -23,7 +23,7 @@ process-localなauthenticated one-shot AI execution routeとadmitted-proposal-bo
 narrow `decision/*` admissionはRust library境界まで実装されている。
 verified ObjectStoreとcaller-supplied Ref snapshotから作るdisposable SQLite query projectionも
 Rust library境界まで実装されている。
-tagged v1.5.0 sourceには、bounded regular-file manifestをportable NFC pathとして検証し、Refを更新せず
+tagged v1.6.0 sourceには、bounded regular-file manifestをportable NFC pathとして検証し、Refを更新せず
 deterministicなnested ManifestTreeへ変換する`synapse-artifact`と、固定された
 [`synapsegit.generic-artifact` v1 application contract](../spec/application/generic-artifact/v1/README.md)がある。
 同crateのtrusted workflowはprofile-owned repositoryをbootstrapし、Application／Coreを通したProposalと
@@ -36,7 +36,7 @@ bounded state／outcomeとして保持できる。explicit durable orchestration
 fresh authentication／ACLとtrusted `DurableProposalBinding`からimmutable graph、current Ref／reflogを確認して
 ordinary Human authorityを作り直し、final publicationを`HumanDecisionRuntime`へ、terminal outcomeをbounded
 checkoutへ渡す。これらはHTTP／CLI／browser UI、model invocation、durable identity／ACL、multi-process
-authority、production serviceを提供しないsource-level application building blockである。v1.5.0のrelease
+authority、production serviceを提供しないsource-level application building blockである。v1.6.0のrelease
 archiveは一つの`synapse` executableと、相対compatibility symlinkの`synapse-local`／`synapse-present`を含む。
 generic-artifact用の新binaryや既存command上のtransport surfaceはない。
 またv1はcaller-supplied AI attribution／execution未検証だけを扱い、verified execution modeを持たない。
@@ -60,13 +60,13 @@ report／timeline／evidence／画像を閲覧できる。プロジェクトで�
 明示確認を伴うbackground `fsck`を実行できる。incomplete sessionではcurrent creator Ref／headと推奨actionを
 表示するが、resume、cleanup、history書換えは行わない。archive listはbounded read-only API／UI（`GET /archives`、
 `--archive-root`起動flag指定時のみ有効）としてtagged v0.6.0 binaryに含まれる。
-v1.5.0より新しいbuildでは、起動時の`--open`が表示したloopback originを既定のブラウザで開き、`--project`なしの起動は
+v1.6.0以降では、起動時の`--open`が表示したloopback originを既定のブラウザで開き、`--project`なしの起動は
 exit code 1のまま次の操作を案内する（[CLI reference](./cli_reference.md#synapse-serve-cli)）。
 一覧外のCreator sessionは、JavaScriptを有効にした**名前でセッションを開く**から、完全一致の名前で直接開ける。
 一覧は最大200件のままで、これは検索や追加の一覧表示ではない。名前は大文字小文字を区別する1〜64文字の
 strict slugで、小文字から始まり小文字英数字とハイフンだけを使う。存在しない名前は既存のsession-not-found errorに
 なり、JavaScriptを無効にした画面では一覧だけを読める。
-v1.5.0より後のリリースでは、同じOriginal／Currentを記録したセッションのAI outputを並べて見比べる読み取り専用の
+v1.6.0以降では、同じOriginal／Currentを記録したセッションのAI outputを並べて見比べる読み取り専用の
 候補比較ページをセッション画面から開ける。まとめ方は未検証の概要で、セッション一覧と同じ最大200件だけを比べて
 最大6件を表示し、自動選択・既定の判断・記録の変更は行わない。判断は各セッションの検証済みの画面で行う。
 complete Creator sessionでは、**非公開の記録を保存（JSON）**を使える。操作時に既存の認証付き
@@ -128,7 +128,7 @@ Japanese or mixed-language technical references unless a link says otherwise.
 | 生成sample画像と実画面で最初のDecisionを記録する | [15分 壁画チュートリアル](./tutorial/README.ja.md) | [English tutorial](./tutorial/README.md) |
 | 実制作の写真と提案、記録済みの判断を見る | [星月夜の上塗り事例](./examples/starry-night/README.ja.md) | [公開bundle](https://github.com/howlrs/synapsegit-starry-night/tree/45db60e3497f5392a9fb93135698021d23e42059/synapsegit/bundle) |
 | Releaseをinstallして始める | [Installation](./install.md) | [root README](../README.ja.md#始める) |
-| v1.5.0の変更と配布境界を確認する | [Release notes](./releases/v1.5.0.md) | [Project status](./project_status.md) |
+| v1.6.0の変更と配布境界を確認する | [Release notes](./releases/v1.6.0.md) | [Project status](./project_status.md) |
 | sourceからCore全体を動かす | [Quickstart](./quickstart.md) | [使用ガイド](./usage_guide.md) |
 | native localhost UIを起動する | [Localhost application runbook](../deploy/local/README.md) | [Localhost application architecture](./localhost_application_architecture.md) |
 | 制作メモを残し、同じ参照画像で次の案を試す | [Creator操作ガイド](./creator_workflow.md) | [公開用文章の手順](./presentation_sidecar.md) |
@@ -214,13 +214,13 @@ flowchart LR
 | local single-creator Pilot（3 opaque画像、imported CaptureProfile、byte-identity Analysis、AI／Human route、adopt／reject／defer、timeline／report） | 実装済み / production integration対象外。`creator-report --format json`はversion付きprivate-local JSON documentを追加し、`--format text`と省略時はtext reportを維持する。`creator-list`は全sessionの未検証の概要を出力する | `synapse-creator`、`synapse-cli creator-run`／`creator-report`、creator／CLI process tests |
 | provider-neutral PublicProjection／PublicationBundle（canonical JSON、Markdown、JavaScriptなしHTML、manifest、checksum、Synapse／GitHub local target） | no-flagのv1は凍結。`--locale en|ja`はsemantic profile v1を保つcontainer／renderer v2 / remote publish対象外 | `synapse-publication`、`synapse present export`／`preview`、[公開bundle契約](./publication_bundle.md) |
 | publication理解度評価コーパス（complete adopt／reject／deferとincomplete-onlyを分離、固定質問／oracle／privacy canary） | corpusと自動hard gateを実装済み。v0.8.1はstatic HTML browser checkを追加するが、凍結corpusの特定long-string reflow例外を除く。Human・AI・screen-reader評価は未実施またはmanual | [Publication comprehension corpus](./evaluation/publication-comprehension/v1/) |
-| single-user localhost image application（safe facade、loopback HTTP、server-rendered UI） | tagged v1.5.0 archiveは日本語・英語のUIを提供する。headerの明示選択をcookieへ保存して最優先し、対応する`Accept-Language`、日本語の順で解決する。利用者入力・保存済みtext、API identifier、error codeは翻訳しない。slices 1-4/6、slice 7のbounded fsck／job基盤、slice 8のread-only diagnostics部分を実装済み。bounded read-only archive listing（`--archive-root`起動flag指定時のみ有効）はtagged v0.6.0 binaryに含まれ、tagged v0.8.0はexact confirmation付きbounded no-replace archive export APIとempty-target restore APIも実装する。v0.8.0はproject画面のarchive UIも実装し、restoreを空の表示中projectへ固定して確認・poll・report一致確認を行う。pending／complete sessionには表示可能な2画像の選択と全体表示／100%／200%拡大、同寸法画像の重ね表示と0〜100%不透明度を備えたread-only比較ビューもあり、位置合わせ・差分解析は行わない | [Localhost runbook](../deploy/local/README.md)、[Localhost application architecture](./localhost_application_architecture.md)、[OpenAPI contract](../api/local/v1/openapi.json) |
+| single-user localhost image application（safe facade、loopback HTTP、server-rendered UI） | tagged v1.6.0 archiveは日本語・英語のUIを提供する。headerの明示選択をcookieへ保存して最優先し、対応する`Accept-Language`、日本語の順で解決する。利用者入力・保存済みtext、API identifier、error codeは翻訳しない。slices 1-4/6、slice 7のbounded fsck／job基盤、slice 8のread-only diagnostics部分を実装済み。bounded read-only archive listing（`--archive-root`起動flag指定時のみ有効）はtagged v0.6.0 binaryに含まれ、tagged v0.8.0はexact confirmation付きbounded no-replace archive export APIとempty-target restore APIも実装する。v0.8.0はproject画面のarchive UIも実装し、restoreを空の表示中projectへ固定して確認・poll・report一致確認を行う。pending／complete sessionには表示可能な2画像の選択と全体表示／100%／200%拡大、同寸法画像の重ね表示と0〜100%不透明度を備えたread-only比較ビューもあり、位置合わせ・差分解析は行わない | [Localhost runbook](../deploy/local/README.md)、[Localhost application architecture](./localhost_application_architecture.md)、[OpenAPI contract](../api/local/v1/openapi.json) |
 | script-output Inbox and interrupted/Defer review | `--import-root PROJECT=INBOX` enables bounded manifest-last candidate preview and explicit Proposal creation from retained bytes. `synapse inbox put` writes such a candidate without opening a repository or recording a decision. Verified interrupted and completed Defer histories can start a separate fresh review, with immutable private source binding and unchanged source decision; publication v1 refuses this reuse | [Localhost runbook](../deploy/local/README.md), [reuse profile](../spec/application/creator-reuse-source/v1/README.md), [Inbox schema](../spec/application/import-inbox/v1/README.md) |
 | public multi-tenant cloud service（GCP主系、AWS portability profile） | production architecture完了、実装未着手 | [Cloud service architecture](./cloud_service_architecture.md) |
 | private non-production GCP CLI packaging smoke（one-shot Cloud Run Job） | OCI build／Terraform／digest-pinned実行を検証済み、public endpoint／永続化なし | [GCP CLI smoke deployment](../deploy/gcp/README.md) |
 | deterministic Observation byte-identity baseline（ordered primary Blob OID、`partial`／`byte_identity_only`） | 実装済み / 意味解析対象外 | `synapse-observation`、Observation integration tests |
 | fixed-point Observation dataset、repeatable／calibrated capture、pixel-level registration／diff adapter | 未実装 | [Stage 0 Workstream C](./stage0_execution_plan.md#workstream-c-fixed-point-observation-pilot) |
-| localhost import preflight | v0.8.0でローカル画像プレビュー、サイズ・選択数表示、選択解除、UTF-8バイト数・上限feedback、送信中の入力固定を実装。選択だけでuploadせず、表示不能なファイルも既存契約で取り込める。v1.5.0より後のリリースでは、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案し、使用中の名前はserverが拒否する | [Localhost runbook](../deploy/local/README.md)、`scripts/browser/import-preview.spec.mjs` |
+| localhost import preflight | v0.8.0でローカル画像プレビュー、サイズ・選択数表示、選択解除、UTF-8バイト数・上限feedback、送信中の入力固定を実装。選択だけでuploadせず、表示不能なファイルも既存契約で取り込める。v1.6.0以降では、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案し、使用中の名前はserverが拒否する | [Localhost runbook](../deploy/local/README.md)、`scripts/browser/import-preview.spec.mjs` |
 | AI proposal admission、exact capability、snapshot/output binding、transaction-time expiry／`stale_base` | library境界を実装済み / integration partial | `synapse-core::CreativeAiRuntime`、[Stage 0 Workstream D](./stage0_execution_plan.md#workstream-d-creator--creative-ai-value-slice) |
 | Creator private notes and derived candidates | v0.8.0 supports optional user-declared generation notes, image-bound Human decision pins, and new candidates that reuse a complete session’s exact Original/Current bytes with fixed private source lineage. Fresh identities and one-shot Human review remain required | [generation notes](../spec/application/creator-generation-note/v1/README.md), [decision pins](../spec/application/creator-decision-pins/v1/README.md), [source lineage](../spec/application/creator-source/v1/README.md) |
 | Creator public presentation sidecar | v0.8.0 provides empty public-text fields for one selected complete, non-derived session, validates the existing PresentationInput contract, and downloads presentation.toml. No private-text autofill, Core writes, bundle generation or remote publication; frozen publication v1 refuses derived sessions, including all-session export containing a complete derived session | [Sidecar workflow](./presentation_sidecar.md) |

@@ -7,7 +7,7 @@
 _Concept illustration of preparation, human choice and the record. You can
 ask an [AI agent](./ai_agent_guide.md) to handle the preparation commands._
 
-This focused guide is for the v1.5.0 release binary. It explains the path
+This focused guide is for the v1.6.0 release binary. It explains the path
 after the [15-minute mural tutorial](./tutorial/README.md): record your own
 three images, keep optional private notes, make a Human Decision, and begin a
 fresh review when another candidate is needed.
@@ -36,7 +36,7 @@ and exactly three files: Original, Current, and an AI-attributed output. The
 output is a file you supply. SynapseGit does not call a model or verify that a
 model generated it. Selecting a file does not upload it.
 
-In releases after v1.5.0, the session name starts as an unused
+Since v1.6.0, the session name starts as an unused
 `session-YYYY-MM-DD-N` built from this device's date, and you can change it.
 If you type the name of a session in the project's session list, the form
 tells you before anything is sent. The server still refuses a name that is
@@ -160,6 +160,7 @@ from values displayed in the browser.
 From v1.4.0, `annotations` and each element of its `pins`
 array must be JSON objects. A malformed pin request is rejected before it
 consumes the pending review, so the person can correct the request and decide normally.
+Since v1.6.0, the whole decision request must be a JSON object as well.
 If an older stored extension has an unsupported or malformed pin shape, its
 pins are unavailable, while the verified decision itself stays readable.
 
@@ -228,7 +229,7 @@ candidate and decide each one: use "try another candidate" when Original and
 Current stay the same, or one `synapse inbox put` per candidate from an AI
 agent. There is no single review that chooses among several candidates.
 
-In releases after v1.5.0, a session page shows "Compare N candidates with the
+Since v1.6.0, a session page shows "Compare N candidates with the
 same Original and Current" when other sessions record the same Original and
 Current. The comparison shows the shared Original and Current in the same grid
 and at the same size as each candidate's AI output. Open a candidate by its

@@ -1,0 +1,190 @@
+{
+  "format": "synapsegit-core-archive-v0.1",
+  "objects": [
+    {
+      "oid": "blob:sg-oid-v1:sha256:1d06cfee3ab089738d028073cbe000cf255599b3b875368c11af1f1aff29aad8",
+      "path": "objects/00000000",
+      "byte_length": 116,
+      "sha256": "1d06cfee3ab089738d028073cbe000cf255599b3b875368c11af1f1aff29aad8"
+    },
+    {
+      "oid": "blob:sg-oid-v1:sha256:4462b25966010f34a19d3fb23a95d124ac9d6b88d839e0889a850747805c2916",
+      "path": "objects/00000001",
+      "byte_length": 24,
+      "sha256": "4462b25966010f34a19d3fb23a95d124ac9d6b88d839e0889a850747805c2916"
+    },
+    {
+      "oid": "blob:sg-oid-v1:sha256:631d4f5b4801f9f75bcb5d7fb4a98cbd5cdfd8d418f56798249661c7b151dc89",
+      "path": "objects/00000002",
+      "byte_length": 25,
+      "sha256": "631d4f5b4801f9f75bcb5d7fb4a98cbd5cdfd8d418f56798249661c7b151dc89"
+    },
+    {
+      "oid": "blob:sg-oid-v1:sha256:a30799992ea22df14f357bf620c72c17d92b185ea3d1a7d5cd0a3224f750f3c3",
+      "path": "objects/00000003",
+      "byte_length": 22009,
+      "sha256": "a30799992ea22df14f357bf620c72c17d92b185ea3d1a7d5cd0a3224f750f3c3"
+    },
+    {
+      "oid": "blob:sg-oid-v1:sha256:e4539a7465a7edcd87f6b34dc0d97367e0cb0d88b9bb5c9e28d07af02a5ff3e0",
+      "path": "objects/00000004",
+      "byte_length": 26,
+      "sha256": "e4539a7465a7edcd87f6b34dc0d97367e0cb0d88b9bb5c9e28d07af02a5ff3e0"
+    },
+    {
+      "oid": "commit:sg-oid-v1:sha256:03db2d7eb5946f4ca6bf95f931b0ed88c431012ed7b1e158b8b658060c31cd95",
+      "path": "objects/00000005",
+      "byte_length": 634,
+      "sha256": "445790699e58e06fef7a8bffc642eee98b54aa005ca3fd4be8c2bc9b2672a49a"
+    },
+    {
+      "oid": "commit:sg-oid-v1:sha256:aae313725f00950db72ed3befd5d187930a0a64b4728e784b32bf76ede8d5d1c",
+      "path": "objects/00000006",
+      "byte_length": 581,
+      "sha256": "aa4a54019d9ee7bbe20a1ea1ae742c80102dc318ebe431e2e0830e69b691f7a0"
+    },
+    {
+      "oid": "commit:sg-oid-v1:sha256:eeeb5fe92e4c142e25db57930acc880070ff0ffe4e72eedd3bdf9497bde4cd4a",
+      "path": "objects/00000007",
+      "byte_length": 592,
+      "sha256": "01fce53bec7a3683f92d70328c98e77b1b4994092b473b037e8fa7353744d979"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:0ebd4a0bbe50ffda4615863f81de6347b21d0e1662fd2c474987c98532a7e2cb",
+      "path": "objects/00000008",
+      "byte_length": 869,
+      "sha256": "7f77e6bbe0580a836035c9970aed4fc4057387f30e428f402deef84e6ba76862"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:173c59aae1e6bbc3159813955fa81f97014d5148628e085aa67d652623d67a57",
+      "path": "objects/00000009",
+      "byte_length": 527,
+      "sha256": "3a072926e4d1870d74de4a6bf93a604fd71ff04213e3d4a6fb476cfc84392e38"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:17ae717b39638e72146db2a953fd1e2259f65db6d6569e083ef80663f93a1d41",
+      "path": "objects/00000010",
+      "byte_length": 963,
+      "sha256": "4ae78a7faed511e56ddec328f6d8491c8f84cd848530856279cec08a8f51e8c7"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:35b9b685a25c358180981f3de35ca05fc55ac007763c33dafbd9a78151e2ee14",
+      "path": "objects/00000011",
+      "byte_length": 963,
+      "sha256": "2e77a699e9b76535a27042f4c585fd8f3c051e46ad2a7b054fa2e7a8da643a5d"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:3734a23722b6257e274e0311a8b67bdda11b1d97f31f5d3db502dc61f95916b5",
+      "path": "objects/00000012",
+      "byte_length": 1024,
+      "sha256": "927ba2488e71a8b4639a2c3fc35f642629ccad45f429946bf218b1e329c6361b"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:3dbc0ac6ef14c20daa66cbd086d9eaa8491e3b7f7abe0b55abedc25f83c64743",
+      "path": "objects/00000013",
+      "byte_length": 1478,
+      "sha256": "e04ae3cfa39718386d47d3fec656f2d7c8b99001971256b00686e0357dd8d8b2"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:51cf4e3c87ec58a5a45ab3df0d53b11be9b12bf356dcce4f097ec11a964503f2",
+      "path": "objects/00000014",
+      "byte_length": 510,
+      "sha256": "cd1705fad415598870305de27825e2047adbdd8c8c6352a6297339d2183d76f4"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:5a114936a7641da2c9810971278967ab7da24752ff5d02fa787e5972594d009c",
+      "path": "objects/00000015",
+      "byte_length": 625,
+      "sha256": "edd411b9a1823488a4ef5c96103dd3d98e320622208edade2ffb382ec280886b"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:7980d9ab00691385db43db5995bfc4f761815d4f46eb580831893102b68009e7",
+      "path": "objects/00000016",
+      "byte_length": 661,
+      "sha256": "102aa669b12ce4e938919684361b2003ac0989f9f23dc44a4e941113eb86daa1"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:bae3e49361faf88c3c1311975e60768391817842c0500dc95717c65e012d72f8",
+      "path": "objects/00000017",
+      "byte_length": 1078,
+      "sha256": "f158f402ee8f50024f813ad7d19a19b6d70e72829a6620555b78390cff38a8aa"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:c33df6f09917d166ff7320e900d44f55263c44a41b1118c0aade999d68b7e3f1",
+      "path": "objects/00000018",
+      "byte_length": 1236,
+      "sha256": "49116178da391b4c673c474c7eb7ea8377dd63141a2808ffc8c7a8ed4bdef505"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:cd60f9bf9924892f94340e64cd7b3c8fd67733848e213a3cc48e4c8a786bd214",
+      "path": "objects/00000019",
+      "byte_length": 2246,
+      "sha256": "f763da5a87c77648a460853dea887bfc8b9bec05c6c494d4f3b69e8e2f96c11e"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:df5d859bcd4c8785ebe055083a66252b8554f24061441e447b7344ea7fe32078",
+      "path": "objects/00000020",
+      "byte_length": 372,
+      "sha256": "0b92f3d3e02fa722748a2143379c9d0fcf7c4c709c820f58bf1f67336f5fc03c"
+    },
+    {
+      "oid": "record:sg-oid-v1:sha256:e6acfa96f980ead0fe20537f2a91d6307b3097e64dc19759242dda3bb205055a",
+      "path": "objects/00000021",
+      "byte_length": 2241,
+      "sha256": "816bb86d39c6137821177a33ddafeb6c9600ffab700bef2d8974859ae6f1f09b"
+    },
+    {
+      "oid": "tree:sg-oid-v1:sha256:6ad8c4d675af0240305a90dacfb04fab33d6ffc329a12b58c4b16124593e60c9",
+      "path": "objects/00000022",
+      "byte_length": 2236,
+      "sha256": "1f52b9c989537b24abc850f9651ea134f9e5f27ee710b54dbee9a69fa5f5e6db"
+    },
+    {
+      "oid": "tree:sg-oid-v1:sha256:6e61fea28bb7e10f1998f61f699358a220bcc681a25d700525d6134ab228af14",
+      "path": "objects/00000023",
+      "byte_length": 2656,
+      "sha256": "734fcea8924b2e7ae116a579352c8b23d13f1e531fa212d13234b140fb87fe55"
+    }
+  ],
+  "refs": [
+    {
+      "name": "decision/creator/release-fixture",
+      "head": "commit:sg-oid-v1:sha256:aae313725f00950db72ed3befd5d187930a0a64b4728e784b32bf76ede8d5d1c",
+      "updated_event_id": 3
+    },
+    {
+      "name": "proposal/creator-agent/release-fixture",
+      "head": "commit:sg-oid-v1:sha256:03db2d7eb5946f4ca6bf95f931b0ed88c431012ed7b1e158b8b658060c31cd95",
+      "updated_event_id": 2
+    }
+  ],
+  "reflog": [
+    {
+      "id": 1,
+      "ref_name": "decision/creator/release-fixture",
+      "old_head": null,
+      "new_head": "commit:sg-oid-v1:sha256:eeeb5fe92e4c142e25db57930acc880070ff0ffe4e72eedd3bdf9497bde4cd4a",
+      "occurred_at_unix_nanos": 1797053119884709000,
+      "actor": "urn:uuid:13e923d1-c331-451d-85f4-d96105edb791",
+      "message": "initialize creator session"
+    },
+    {
+      "id": 2,
+      "ref_name": "proposal/creator-agent/release-fixture",
+      "old_head": null,
+      "new_head": "commit:sg-oid-v1:sha256:03db2d7eb5946f4ca6bf95f931b0ed88c431012ed7b1e158b8b658060c31cd95",
+      "occurred_at_unix_nanos": 1797053119982039900,
+      "actor": "urn:uuid:299f2d8a-29c8-4747-9c76-f46345dc35fb",
+      "message": "creator Pilot AI proposal"
+    },
+    {
+      "id": 3,
+      "ref_name": "decision/creator/release-fixture",
+      "old_head": "commit:sg-oid-v1:sha256:eeeb5fe92e4c142e25db57930acc880070ff0ffe4e72eedd3bdf9497bde4cd4a",
+      "new_head": "commit:sg-oid-v1:sha256:aae313725f00950db72ed3befd5d187930a0a64b4728e784b32bf76ede8d5d1c",
+      "occurred_at_unix_nanos": 1797053120009420900,
+      "actor": "urn:uuid:13e923d1-c331-451d-85f4-d96105edb791",
+      "message": "creator Pilot human decision"
+    }
+  ]
+}

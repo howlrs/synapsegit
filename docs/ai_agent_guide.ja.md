@@ -115,6 +115,9 @@ synapse serve --project "work=$REPO" --import-root "work=$INBOX"
 processが表示する`http://127.0.0.1:...`のURLをそのまま人に伝えます。projectを開き、**取り込み待ち**の
 候補を確認して提案を作成し、採用・不採用・保留から選ぶよう伝えます。判断のbuttonを自分で押しません。
 
+v1.6.0以降では、`--open`を付けるとこのURLが人の既定のブラウザで開きます。同じOriginal／Currentの候補を人が複数
+取り込むと、各セッション画面から候補を並べて見比べる画面を開けます。そのことを人に伝え、選ぶのは人に任せます。
+
 ### 6. 人が判断した後に結果を読む
 
 ```bash
@@ -132,7 +135,8 @@ sessionがあれば取り込み済みと表示し、取り込み待ちの件数�
 
 ### 7. backupする
 
-`synapse serve`を停止してから、新しいdirectoryへchecksum付きのarchiveを書き出します。
+`synapse serve`をCtrl-Cか`kill PID`で停止してから（`kill -9`は使わない）、新しいdirectoryへchecksum付きの
+archiveを書き出します。
 
 ```bash
 synapse export "$REPO" "$HOME/SynapseGit/backup-north-wall-2"
@@ -184,6 +188,7 @@ fileは64 MiB以下、PNGは4,096 chunk以下、metadata payload合計は256 KiB
 | `creator_session_exists` / `creator_session_incomplete` | 新しいsession名を選ぶ。履歴は書き換えられない。 |
 | `resource_limit` | fileやrepositoryの上限に達した。人に報告する。 |
 | `unsafe_path` | 安全のためpathが拒否された。messageが上位folderのsymbolic link（macOSの`/tmp`や、`mktemp -d`が返す`/var`配下など）を示す場合は、home配下のfolderを使う。messageに示された解決後のpathが意図した場所なら、そのpathを渡してもよい。 |
+| `read_only_source_busy` | repositoryを使うSynapseGit processをすべて止めてから、やり直す。`refs.sqlite3-wal`、`refs.sqlite3-shm`、`refs.sqlite3-journal`は削除しない。残る場合は[exportがrepositoryを使用中と報告したとき](./creator_workflow.md#exportがrepositoryを使用中と報告したとき)に従う。 |
 | `storage_error` | pathと権限を確認する。続く場合は人に報告する。 |
 | `fsck_failed` | 作業を止めて人に報告する。repositoryを編集しない。人が正しい写しを示したら、`synapse repair REPO --from PATH`で壊れたobjectを履歴を変えずに戻せる。 |
 

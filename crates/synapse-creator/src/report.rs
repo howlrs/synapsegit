@@ -133,6 +133,10 @@ pub(crate) const HISTORIC_BYTE_IDENTITY_IMPLEMENTATION_OIDS: &[(&str, &str)] = &
         "v1.4.0",
         "blob:sg-oid-v1:sha256:86512218f23070eef7e83a088c8ccf82becee562ca36dd7038874e8a4d9175c2",
     ),
+    (
+        "v1.5.0",
+        "blob:sg-oid-v1:sha256:a30799992ea22df14f357bf620c72c17d92b185ea3d1a7d5cd0a3224f750f3c3",
+    ),
 ];
 
 /// Whether an implementation Blob OID names the current bundle or an audited

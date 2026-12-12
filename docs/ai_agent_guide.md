@@ -135,6 +135,11 @@ prints. Tell them to open the project, review the candidate under
 **Waiting to import**, create the proposal, and choose adopt, reject, or
 defer. Do not click the decision buttons yourself.
 
+Since v1.6.0, `--open` also opens that URL in the person's default browser.
+When the person has imported several candidates for the same Original and
+Current, each session page links to a page that shows them side by side. Tell
+the person about it, and leave the choice to them.
+
 ### 6. Read the result after the person decides
 
 ```bash
@@ -155,7 +160,8 @@ after the person confirms that it is no longer needed.
 
 ### 7. Back up
 
-Stop `synapse serve`, then export a checksum-bound archive to a new directory:
+Stop `synapse serve` with Ctrl-C or `kill PID`, never `kill -9`. Then export a
+checksum-bound archive to a new directory:
 
 ```bash
 synapse export "$REPO" "$HOME/SynapseGit/backup-north-wall-2"
@@ -218,6 +224,7 @@ adopt, reject, or defer on the person's behalf.
 | `creator_session_exists` / `creator_session_incomplete` | Choose a new session name. History is never rewritten. |
 | `resource_limit` | A file or repository limit was reached; report it to the person. |
 | `unsafe_path` | A path was refused for safety. If the message names a symbolic link above the folder, such as macOS `/tmp` or the `/var` folder from `mktemp -d`, use a folder under the home folder, or pass the resolved path the message shows when it is where you meant. |
+| `read_only_source_busy` | Stop every SynapseGit process that uses the repository, then retry. Never delete `refs.sqlite3-wal`, `refs.sqlite3-shm`, or `refs.sqlite3-journal`. If they remain, follow [If export says the repository is busy](./creator_workflow.en.md#if-export-says-the-repository-is-busy). |
 | `storage_error` | Check the paths and permissions; report it if it persists. |
 | `fsck_failed` | Stop and report it. Do not edit the repository. If the person points you to a good copy, `synapse repair REPO --from PATH` puts damaged objects back without changing history. |
 
