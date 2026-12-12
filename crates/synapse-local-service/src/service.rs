@@ -165,6 +165,17 @@ impl ServiceError {
         }
     }
 
+    /// The local application is stopping and no longer starts repository
+    /// work. Nothing was started for the request, so retrying once the
+    /// application runs again is safe.
+    pub fn stopping() -> Self {
+        Self::new(
+            "service_unavailable",
+            "The local application is stopping; retry after it starts again.",
+            true,
+        )
+    }
+
     fn with_diagnostic(mut self, diagnostic: impl Into<String>) -> Self {
         self.diagnostic = Some(diagnostic.into());
         self
@@ -850,6 +861,17 @@ impl LocalService {
 
     pub fn health(&self, server_instance: impl Into<String>) -> HealthResponse {
         HealthResponse::new(server_instance)
+    }
+
+    /// How many creator reviews this process holds ready for a decision,
+    /// across all projects. Reviews are process-local: when the process
+    /// stops, each such session stays incomplete with its proposal saved.
+    pub fn reviews_waiting_for_decision(&self) -> usize {
+        lock_registry(&self.pending)
+            .entries
+            .values()
+            .filter(|entry| matches!(entry.state, PendingEntryState::Ready(_)))
+            .count()
     }
 
     pub fn list_projects(&self) -> ProjectList {

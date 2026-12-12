@@ -664,9 +664,9 @@ message_section! {
         download: "説明文ファイルを書き出す", "Export the description file";
         next_heading: "次の手順：bundleを生成・検証する", "Next: generate and verify the bundle";
         next_help: "ダウンロードはpresentation.tomlの作成だけです。画像・thumbnailを含めず、Coreの記録を書き換えません。外部への公開・共有も行いません。", "The download only creates presentation.toml. It contains no images or thumbnails, does not rewrite Core records, and does not publish or share anything externally.";
-        step_stop_writers: "localhostアプリを含むsourceへのwriterを停止し、checkpoint済みのsourceを用意します。", "Stop every writer to the source, including this localhost app, and prepare a checkpointed source.";
+        step_stop_writers: "このlocalhostアプリ（ターミナルでCtrl-C）も含め、sourceを使うSynapseGitをすべて停止します。", "Stop every SynapseGit process that uses the source, including this localhost app (press Ctrl-C in its terminal).";
         step_export: "既存CLIのsynapse-present exportで、ダウンロードしたファイルを--presentationに指定します。", "Run the existing CLI command synapse-present export with the downloaded file as --presentation.";
-        step_preview: "synapse-present previewで生成したbundleを検証します。read_only_source_busyの場合はwriter停止とcheckpointを確認してください。", "Verify the generated bundle with synapse-present preview. If it reports read_only_source_busy, check that writers are stopped and the source is checkpointed.";
+        step_preview: "synapse-present previewで生成したbundleを検証します。exportがread_only_source_busyを返した場合は、sourceを使うSynapseGitをすべて停止します。残ったrefs.sqlite3-wal・-shm・-journalは削除せず、refs.sqlite3とすべてのrefs.sqlite3-*ファイルを先に安全な場所へコピーしてから、Creator操作ガイドの「exportがrepositoryを使用中と報告したとき」に従ってください。", "Verify the generated bundle with synapse-present preview. If export reports read_only_source_busy, stop every SynapseGit process that uses the source. Do not delete a remaining refs.sqlite3-wal, -shm, or -journal file: copy refs.sqlite3 and every refs.sqlite3-* file somewhere safe first, then follow “If export says the repository is busy” in the Creator workflow guide.";
         step_share: "外部共有は生成物を確認した後の別操作です。", "Sharing externally is a separate step after you review the output.";
         example_intro: "実行例（SOURCE・BUNDLE・SESSIONは自分のローカルパスに置き換えます）：", "Example (replace SOURCE, BUNDLE, and SESSION with your own local values):";
     }

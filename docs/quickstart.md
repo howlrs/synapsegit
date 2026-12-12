@@ -272,6 +272,7 @@ cargo run -p synapse-cli -- --help
 | `archive_invalid` | checksum、manifest、OID、closure の不一致 | archive を変更せず export 元から作り直す |
 | `archive_not_empty` | restore 先に object または Ref が存在する | 新しい空 repository path を使う |
 | `fsck_failed` | integrity issue が見つかった | 元 data を保全し、手編集しない。正しい写しがあれば `synapse repair` で戻す（[手順](./creator_workflow.md#記録が壊れたときに元へ戻す)） |
+| `read_only_source_busy` | `synapse serve` などが source repository を使っている、または突然止まった process が `refs.sqlite3-wal` 等を残した | process を止めて再実行する。残った file は削除せず [手順](./creator_workflow.md#exportがrepositoryを使用中と報告したとき) に従う |
 | `creator_session_exists` / `creator_session_incomplete` | create-only session名がcomplete／partial stateですでに存在する | current creator Refsを診断し、completeなら`creator-report`、新規runなら別session名を使う |
 | `creator_report_invalid` | current creator Refs、lineage、既知byte-identity evidenceがsession contractと一致しない | Ref／CASを保全し、手編集せず不一致を調査する |
 | `creator_implementation_unrecognized` | sessionを作ったbuildのbyte-identity implementationを、このbuildが認識しない（新しいreleaseや未リリースのsource build） | データ破損ではない。作成したbuild、またはそれ以降のreleaseで開く |

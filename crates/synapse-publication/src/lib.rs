@@ -166,9 +166,17 @@ impl fmt::Display for PublicationError {
                 "refusing to replace existing publication destination {}",
                 path.display()
             ),
+            // The recovery names the repository generically: this message must
+            // not echo the local repository path.
             Self::Repository(error) if error.code() == "read_only_source_busy" => formatter
                 .write_str(
-                    "read-only source is busy; stop repository writers and retry after SQLite checkpoints",
+                    "read-only source is busy; stop every program that uses the repository's \
+                     database (SynapseGit, SQLite tools, a service manager that could restart the \
+                     server) and retry. If refs.sqlite3-wal, -shm, or -journal remains, do not \
+                     delete it: keep those programs stopped, copy refs.sqlite3 and every \
+                     refs.sqlite3-* file somewhere safe, then follow \"If export says the \
+                     repository is busy\" in the Creator workflow guide \
+                     (docs/creator_workflow.en.md or docs/creator_workflow.md)",
                 ),
             Self::Repository(error) => error.fmt(formatter),
             Self::Creator(error) => error.fmt(formatter),

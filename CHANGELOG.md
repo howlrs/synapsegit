@@ -53,6 +53,30 @@ milestone.
   refused when the decision is recorded, and stays refused after that, even
   if the Refs are moved back. Until a decision is tried, moving the Refs back
   to the same heads makes the review available to decide again.
+- On Linux and macOS, `synapse serve` and `synapse-local` stop cleanly when
+  their terminal is closed or on SIGTERM, which `kill`, service managers, and
+  test harnesses send, as they already did on Ctrl-C. Both ended the process at
+  once, so a review still waiting for a decision left `refs.sqlite3-wal` and
+  `refs.sqlite3-shm` beside the repository, and `synapse present export` then
+  failed with `read_only_source_busy` even though nothing was running. Open
+  requests now get up to 10 seconds to finish, and a second Ctrl-C, SIGTERM, or
+  SIGHUP ends that wait; before, one stalled request kept the server running after
+  Ctrl-C and further Ctrl-C did nothing. Repository work that has already
+  started always finishes before the repository is closed, and the server says
+  when it is waiting. It also says how many reviews were still waiting for a
+  decision; they stay incomplete, and after restarting each one can be reviewed
+  again in a new session. A stop requested during startup takes effect once the
+  server has started, instead of interrupting the creation of a repository.
+  Closing the terminal now stops a server started with `nohup` as well; to
+  keep one running, use `tmux`, `screen`, `setsid`, or a service manager.
+  `kill -9` or a crash still cannot close the repository.
+- The `read_only_source_busy` message says what to do. Stop every program that
+  uses the repository's database: SynapseGit, SQLite tools, and a service
+  manager that could restart the server. Files left beside `refs.sqlite3` can
+  hold committed changes, such as a review's proposal, so never delete them:
+  keep those programs stopped, copy the files with `refs.sqlite3` first, then follow "If export says the repository is
+  busy" in the Creator workflow, which says when `synapse fsck` may be run, how
+  to check its result, and how to undo it. The error code is unchanged.
 
 ## [1.5.0] - 2026-11-07
 
