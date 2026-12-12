@@ -25,8 +25,8 @@ use crate::app::{
     monotonic_operation_timestamp,
 };
 use crate::handlers::{
-    MAX_DECISION_JSON_BYTES, decision_success_response, run_blocking_after_acquire,
-    valid_operation_id,
+    MAX_DECISION_JSON_BYTES, ReuseRequest, decision_success_response, parse_json_object,
+    run_blocking_after_acquire, valid_operation_id,
 };
 use crate::security::SecurityPolicy;
 use crate::staging::{MAX_CREATOR_FILE_BYTES, StagingDirectory};
@@ -2033,7 +2033,7 @@ async fn decision_rejects_non_exact_content_type_unknown_fields_and_oversize_jso
 }
 
 #[tokio::test]
-async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
+async fn decision_rejects_positional_json_and_duplicate_fields_without_consuming_the_review() {
     let (_directory, app) = test_app();
     let boundary = "synapse-positional-pin-boundary";
     let begin = app
@@ -2063,29 +2063,44 @@ async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
         }],
     });
 
-    for annotations in [
-        serde_json::json!([
-            valid_annotations["format"].clone(),
-            valid_annotations["pins"].clone(),
-        ]),
+    // Valid JSON apart from the repeated key, so only duplicate-field
+    // rejection can refuse it.
+    let duplicate_disposition = format!(
+        r#"{{"review_id":{},"disposition":"defer","disposition":"adopt"}}"#,
+        serde_json::to_string(&review_id).unwrap()
+    );
+    assert!(serde_json::from_str::<serde_json::Value>(&duplicate_disposition).is_ok());
+    // Without the object check, Serde reads this array as a decision.
+    let positional_decision = serde_json::json!([null, review_id, "adopt", null]).to_string();
+    assert!(
+        serde_json::from_str::<synapse_local_service::CreatorDecisionRequest>(&positional_decision)
+            .is_ok()
+    );
+    for body in [
+        duplicate_disposition,
+        positional_decision,
         serde_json::json!({
-            "format": "synapsegit-creator-decision-pins-v1",
-            "pins": [["ai_output", ai_output_blob_oid.clone(), 123456, 654321, "Private pin"]]
-        }),
+            "review_id": review_id,
+            "disposition": "adopt",
+            "annotations": [valid_annotations["format"], valid_annotations["pins"]],
+        })
+        .to_string(),
+        serde_json::json!({
+            "review_id": review_id,
+            "disposition": "adopt",
+            "annotations": {
+                "format": "synapsegit-creator-decision-pins-v1",
+                "pins": [["ai_output", ai_output_blob_oid, 123456, 654321, "Private pin"]],
+            },
+        })
+        .to_string(),
     ] {
         let rejected = app
             .clone()
             .oneshot(unsafe_api_request(
                 decision_path,
                 "application/json",
-                Body::from(
-                    serde_json::to_vec(&serde_json::json!({
-                        "review_id": review_id.clone(),
-                        "disposition": "adopt",
-                        "annotations": annotations,
-                    }))
-                    .unwrap(),
-                ),
+                Body::from(body),
             ))
             .await
             .unwrap();
@@ -2133,6 +2148,105 @@ async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
         serde_json::from_slice(&to_bytes(complete.into_body(), 64 * 1024).await.unwrap()).unwrap();
     assert_eq!(complete["state"], "complete");
     assert_eq!(complete["report"]["annotations"], valid_annotations);
+}
+
+#[tokio::test]
+async fn other_json_write_requests_reject_positional_bodies() {
+    let (_directory, app) = test_app();
+    let maintenance_detail =
+        "The maintenance JSON is invalid or contains an unknown or duplicate field.";
+    // Each array must be one that Serde's derived deserializer would read
+    // positionally; otherwise the case would not test the object check.
+    fn reads<T: serde::de::DeserializeOwned>(body: &str) -> bool {
+        serde_json::from_str::<T>(body).is_ok()
+    }
+    for (path, body, detail, positional) in [
+        (
+            "/operations/fsck",
+            r#"["demo"]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ProjectConfirmation> as fn(&str) -> bool,
+        ),
+        (
+            "/archive-exports",
+            r#"["nightly","demo"]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ArchiveExportRequest>,
+        ),
+        (
+            "/archive-restores",
+            r#"["nightly","demo",true]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ArchiveRestoreRequest>,
+        ),
+        (
+            "/creator-sessions/render-session/reuse",
+            r#"["confirmation","reuse-check","Creator","Subject"]"#,
+            "The reuse request is invalid or contains unknown fields.",
+            reads::<ReuseRequest>,
+        ),
+        (
+            "/import-inbox/stages/test-stage/creator-sessions",
+            r#"["inbox-check","Subject","Creator",null]"#,
+            "The staged import JSON is invalid or contains an unknown or duplicate field.",
+            reads::<synapse_local_service::BeginStagedImportInboxRequest>,
+        ),
+        (
+            "/presentation-sidecars",
+            r#"["render-session",null,null,null,null,null,null,null,null,null]"#,
+            "The presentation JSON is invalid or contains an unknown or duplicate field.",
+            reads::<synapse_local_service::PresentationSidecarRequest>,
+        ),
+    ] {
+        assert!(positional(body), "{path} fixture is not a positional body");
+        let response = app
+            .clone()
+            .oneshot(unsafe_api_request(
+                &format!("/api/v1/projects/demo{path}"),
+                "application/json",
+                Body::from(body),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        let problem: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(problem["code"], "local_request_denied", "{path}");
+        assert_eq!(problem["detail"], detail, "{path}");
+    }
+}
+
+#[test]
+fn json_request_bodies_must_be_objects_after_json_whitespace() {
+    #[derive(Debug, serde::Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Probe {
+        name: String,
+    }
+    assert_eq!(
+        parse_json_object::<Probe>(b" \t\r\n{\"name\":\"a\"}").unwrap(),
+        Probe { name: "a".into() }
+    );
+    for body in [
+        &b"[\"a\"]"[..],
+        b" [\"a\"]",
+        b"null",
+        b"\"a\"",
+        b"1",
+        b"true",
+        b"",
+        b"   ",
+        b"{\"name\":\"a\",\"name\":\"b\"}",
+        b"{\"name\":\"a\",\"extra\":1}",
+        b"{\"name\":\"a\"} {}",
+    ] {
+        assert!(
+            parse_json_object::<Probe>(body).is_err(),
+            "{:?}",
+            String::from_utf8_lossy(body)
+        );
+    }
 }
 
 #[tokio::test]

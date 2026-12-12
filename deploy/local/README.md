@@ -107,6 +107,11 @@ required for write and maintenance POST actions because unsafe API requests
 require the process-local custom token header; server-rendered read and
 diagnostics views remain available without it.
 
+Send JSON objects for Human Decision, session reuse, staged Inbox review,
+`fsck`, archive export and restore, and presentation sidecar requests. The
+localhost API rejects positional arrays with HTTP 400 `local_request_denied`,
+the same error returned for malformed request JSON.
+
 ![SynapseGit Localのproject dashboard。creator sessions、Refs、最近のreflogを表示](../../docs/assets/synapse-local/project-dashboard.png)
 
 *Project dashboard — one localhost processで、creator session、現在のRefs、最近のreflogを確認する画面です。Public serviceやGCP CLI smokeの画面ではありません。*

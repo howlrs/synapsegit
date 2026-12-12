@@ -26,6 +26,14 @@ milestone.
   `THIRD_PARTY_NOTICES.md`. `rusqlite` stays at 0.39.0 because 0.41 through
   0.43 need Rust 1.89 and the workspace remains on 1.88.
 
+### Fixed
+
+- The localhost API now requires JSON objects when recording a Human Decision,
+  reusing a session, starting a staged Inbox review, running `fsck`, exporting
+  or restoring an archive, or preparing presentation text. These requests used
+  to interpret JSON array elements as fields in order. An array now returns
+  the same `local_request_denied` error as malformed JSON.
+
 ## [1.5.0] - 2026-11-07
 
 ### Added
