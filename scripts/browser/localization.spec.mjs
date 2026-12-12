@@ -169,6 +169,18 @@ test("English re-review creates a separate session from a deferred record", asyn
   await expect(page.locator("[data-creator-reuse-source]")).toContainText("english-reuse-source");
 });
 
+test("English shows a next step when the local server cannot be reached", async ({ page, app }) => {
+  await page.goto(`${app.origin}/projects/complete/maintenance?lang=en`);
+  const fsck = page.locator('form[data-confirm-maintenance="fsck"]');
+  await page.route("**/api/v1/projects/complete/operations/fsck", (route) => route.abort("connectionrefused"));
+  await fsck.locator('[name="confirm_project_key"]').fill("complete");
+  page.once("dialog", (dialog) => dialog.accept());
+  await fsck.getByRole("button", { name: "Check integrity (read-only)", exact: true }).click();
+  await expect(fsck.locator("[data-synapse-status]")).toHaveText("Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page.");
+  await expect(fsck.getByRole("button", { name: "Check integrity (read-only)", exact: true })).toBeEnabled();
+  await expect(fsck.locator('[name="confirm_project_key"]')).toHaveValue("complete");
+});
+
 archiveTest("English maintenance requires exact keys and an explicit empty-target acknowledgement", async ({ page, app }) => {
   const exportForm = page.locator('form[data-confirm-maintenance="archive-export"]');
   await page.goto(`${app.origin}/projects/complete/maintenance?lang=en`);

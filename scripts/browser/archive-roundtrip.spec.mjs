@@ -17,14 +17,20 @@ test("archive cards support keyboard access, pass axe, and restore an exported p
   for (const heading of ["リポジトリ整合性の確認", "アーカイブを書き出す"]) {
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
   }
+  await expect(page.locator("#main")).toContainText("確認のためプロジェクトキー complete を入力");
+  await expect(page.locator("#main")).not.toContainText("project key");
 
   await exportForm(page).locator('[name="archive_name"]').fill(archiveName);
   await exportForm(page).locator('[name="confirm_project_key"]').fill("complete");
-  await acceptNextDialog(page);
+  let exportPrompt;
+  page.once("dialog", (dialog) => { exportPrompt = dialog.message(); dialog.accept(); });
   await exportForm(page).getByRole("button", { name: "アーカイブを作成", exact: true }).click();
   await page.waitForURL("**/#archives-heading");
+  expect(exportPrompt).toBe("新しいアーカイブ「browser-roundtrip」を作成します。既存のアーカイブは上書きされません。続行しますか？");
   await expect(page.getByRole("heading", { name: "アーカイブ", exact: true })).toBeVisible();
-  await expect(page.locator("section").filter({ has: page.locator("#archives-heading") })).toContainText(archiveName);
+  const archives = page.locator("section").filter({ has: page.locator("#archives-heading") });
+  await expect(archives).toContainText(archiveName);
+  await expect(archives.locator("article", { hasText: archiveName }).locator(".status-badge")).toHaveText("目録は正常");
 
   await page.goto(`${app.origin}/projects/restore/maintenance`);
   const restore = restoreForm(page);
@@ -62,9 +68,11 @@ test("archive cards support keyboard access, pass axe, and restore an exported p
   await restoreName.fill(archiveName);
   await restoreKey.fill("restore");
   await emptyTarget.check();
-  await acceptNextDialog(page);
+  let restorePrompt;
+  page.once("dialog", (dialog) => { restorePrompt = dialog.message(); dialog.accept(); });
   await restoreButton.click();
   await expect(status(restore)).toContainText("アーカイブ「browser-roundtrip」を復元しました。");
+  expect(restorePrompt).toMatch(/^アーカイブ「browser-roundtrip」を復元先のプロジェクト「restore」へ復元します。/u);
   const restored = page.waitForURL("**/projects/restore");
   await restore.getByRole("link", { name: "復元した履歴を確認", exact: true }).click();
   await restored;

@@ -1383,6 +1383,8 @@ async fn archive_export_is_confirmed_queued_polled_and_no_replace() {
     assert!(page.contains("data-success-location=\"/#archives-heading\""));
     assert!(page.contains("name=\"archive_name\""));
     assert!(page.contains("name=\"confirm_project_key\""));
+    assert!(page.contains("確認のためプロジェクトキー <code>demo</code> を入力"));
+    assert!(!page.contains("project key"));
     assert!(!page.contains(archive_root.to_str().unwrap()));
 }
 
@@ -1409,6 +1411,8 @@ async fn archive_restore_card_requires_an_empty_consistent_dashboard_target() {
     assert!(page.contains("name=\"confirm_empty_target\""));
     assert!(page.contains("value=\"true\""));
     assert!(page.contains("href=\"/#archives-heading\""));
+    assert!(page.contains("確認のため復元先のプロジェクトキー <code>demo</code> を入力"));
+    assert!(!page.contains("project key"));
     assert!(!page.contains(archive_root.to_str().unwrap()));
     assert!(!page.contains(directory.0.join("repository").to_str().unwrap()));
 
@@ -3105,6 +3109,7 @@ async fn get_archives_without_a_configured_root_is_an_empty_200() {
 async fn index_page_renders_a_bounded_archives_section() {
     let (_directory, app, archive_root) = test_app_with_archive_root();
     let page = app
+        .clone()
         .oneshot(request("/").body(Body::empty()).unwrap())
         .await
         .unwrap();
@@ -3115,10 +3120,32 @@ async fn index_page_renders_a_bounded_archives_section() {
     assert!(page.contains("aaa-valid"));
     assert!(page.contains("bbb-invalid"));
     assert!(page.contains("ccc-staging"));
+    // Each state badge is a localized label; the API keeps the state code.
+    assert!(page.contains("data-tone=\"success\">目録は正常</span>"));
+    assert!(page.contains("data-tone=\"danger\">目録に問題あり</span>"));
+    assert!(page.contains("data-tone=\"warning\">作成途中または不明</span>"));
+    assert!(!page.contains(">valid</span>"));
+    assert!(!page.contains(">invalid</span>"));
     assert!(
         !page.contains(archive_root.to_str().unwrap()),
         "the rendered dashboard must never leak the server-owned archive root path"
     );
+
+    let page = app
+        .oneshot(
+            request("/")
+                .header(header::COOKIE, "synapse_local_lang=en")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let page = to_bytes(page.into_body(), 2 * 1024 * 1024).await.unwrap();
+    let page = std::str::from_utf8(&page).unwrap();
+    assert!(page.contains("data-tone=\"success\">valid</span>"));
+    assert!(page.contains("data-tone=\"danger\">invalid</span>"));
+    assert!(page.contains("data-tone=\"warning\">Being written or unknown</span>"));
 }
 
 #[tokio::test]

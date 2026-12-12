@@ -128,6 +128,22 @@ milestone.
   decision and recorded time, which read like a failed read. It has neither
   yet, so the row now shows its state alone and "—" for the time.
   "Unavailable" still marks a value that should exist but cannot be read.
+- The localhost app says what is happening in three places where it left a
+  creator guessing. For a moment after a file is chosen for import, its
+  location check runs, and a click on Create proposal then did nothing
+  visible. The button is now disabled and a note beside it says the check is
+  running until every selected file is checked; nothing is sent automatically
+  afterwards. When the server could no longer be reached, for example after
+  `synapse serve` stopped, a request showed the browser's `Failed to fetch`.
+  It now says, in Japanese or English, that SynapseGit Local cannot be
+  reached. After a change such as a decision or an import, it asks you to
+  check whether the change took effect before trying again, and the input
+  stays on the page; after a read it asks you to reload. Errors the server
+  returns keep their messages. The Japanese maintenance page and archive list
+  no longer mix in English: the project key prompts, the export, restore, and
+  integrity-check confirmations and progress messages, and the archive state
+  badges are in Japanese. The archive API still reports `valid` and
+  `invalid`, and the English badges are unchanged.
 
 ## [1.5.0] - 2026-11-07
 

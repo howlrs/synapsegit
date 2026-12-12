@@ -49,6 +49,8 @@ const MESSAGE_ENTRIES = [
   ["error.generic", "要求を完了できませんでした。", "The request could not be completed."],
   ["error.http", "ローカルアプリケーションがHTTP {status}を返しました。", "The local application returned HTTP {status}."],
   ["error.cancelled", "要求を取り消しました。", "Request cancelled."],
+  ["error.network", "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。", "Cannot reach SynapseGit Local. Check that the server is running, then reload the page."],
+  ["error.networkWrite", "SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。", "Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page."],
   ["error.unexpected", "ローカルアプリケーションは要求を完了できませんでした。", "The local application could not complete the request."],
   ["error.code.project_not_found", "プロジェクトが見つかりません。", "The project was not found."],
   ["error.code.creator_session_not_found", "セッションが見つかりません。", "The session was not found."],
@@ -62,7 +64,7 @@ const MESSAGE_ENTRIES = [
   ["error.code.resource_limit", "ローカルの処理上限を超えました。入力やファイルを小さくしてください。", "A local processing limit was exceeded. Use smaller input or files."],
   ["error.code.local_request_denied", "ローカルの安全確認で要求が拒否されました。入力と確認内容を見直してください。", "The local safety checks rejected the request. Review the input and the confirmation."],
   ["error.code.usage_error", "入力内容を処理できません。値を確認してください。", "The input cannot be processed. Check the values."],
-  ["error.code.archive_invalid", "アーカイブを検証できません。Archives一覧で状態を確認してください。", "The archive could not be verified. Check its state in the Archives list."],
+  ["error.code.archive_invalid", "アーカイブを検証できません。アーカイブ一覧で状態を確認してください。", "The archive could not be verified. Check its state in the Archives list."],
   ["error.code.archive_not_empty", "復元先のプロジェクトに既存の履歴があります。", "The restore target project already has history."],
   ["error.code.fsck_failed", "整合性の確認を完了できませんでした。", "The integrity check could not be completed."],
   ["error.code.creator_report_invalid", "記録を検証できませんでした。fsckで状態を確認してください。", "The record could not be verified. Check its state with fsck."],
@@ -71,7 +73,7 @@ const MESSAGE_ENTRIES = [
   ["error.code.storage_error", "ローカルの保存データにアクセスできませんでした。時間をおいて再試行してください。", "The local storage could not be accessed. Try again later."],
   ["error.code.service_unavailable", "この機能は現在利用できません。", "This feature is not available right now."],
   ["error.code.operation_state_lost", "メンテナンス操作の状態が失われました。結果をプロジェクト画面で確認してください。", "The maintenance operation state was lost. Check the result on the project page."],
-  ["operation.fsckClean", "整合性の確認が完了しました。{count} objectsを検証し、問題はありませんでした。", "Integrity check completed cleanly after verifying {count} objects."],
+  ["operation.fsckClean", "整合性の確認が完了しました。{count} 件の保存データを確認し、問題はありませんでした。", "Integrity check completed cleanly after verifying {count} objects."],
   ["operation.fsckIssues", "整合性の確認が完了し、{count} 件の問題が見つかりました。", "Integrity check completed with {count} issues."],
   ["operation.fsckResultInvalid", "整合性確認の結果が不正です。", "The integrity-check result is invalid."],
   ["operation.exportResultInvalid", "アーカイブ書き出しの結果が不正です。", "The archive-export result is invalid."],
@@ -85,8 +87,8 @@ const MESSAGE_ENTRIES = [
   ["operation.running", "メンテナンス操作を実行中です…", "Maintenance operation is running…"],
   ["operation.failed", "メンテナンス操作は正常に完了しませんでした。", "The maintenance operation did not complete successfully."],
   ["operation.restorePartial", "ファイルの一部だけがコピー済みの可能性があります。確認後も同じアーカイブだけを再試行してください。", "Some files may already have been copied. If you retry after checking, use only the same archive."],
-  ["operation.started", "Maintenance operationを開始しました…", "Maintenance operation started…"],
-  ["operation.restoreStarted", "Archive restoreを開始しました…", "Archive restore started…"],
+  ["operation.started", "メンテナンス操作を開始しました…", "Maintenance operation started…"],
+  ["operation.restoreStarted", "アーカイブの復元を開始しました…", "Archive restore started…"],
   ["operation.restoreReceiptInvalid", "アーカイブ復元の受付情報が不正です。", "The archive restore receipt is invalid."],
   ["image.decodeFailed", "画像を表示できません。画像データが破損しているか、ブラウザーが対応していません。", "The image cannot be shown. The image data is corrupt or the browser does not support it."],
   ["image.noDownloadAction", "ダウンロード専用の応答に、ダウンロード操作がありません。", "The download-only response has no download action."],
@@ -135,14 +137,14 @@ const MESSAGE_ENTRIES = [
   ["form.sessionDestinationInvalid", "作成したセッションの移動先が不正です。", "The creator session destination is invalid."],
   ["note.tooLarge", "生成メモ全体は16 KiB以内にしてください。", "Keep the whole generation note within 16 KiB."],
   ["restore.targetInvalid", "復元先のプロジェクトが不正です。", "The restore target project is invalid."],
-  ["restore.confirmationInvalid", "アーカイブ復元の確認内容が正しくありません。アーカイブ名、復元先のproject key、既存の履歴がないことの確認を見直してください。", "The archive restore confirmation is invalid. Check the archive name, the target project key, and the empty-history confirmation."],
-  ["restore.confirm", "archive “{archive}” をtarget project “{project}” へ復元します。失敗時もファイルの一部がコピー済みの可能性があり、自動再試行は行いません。続行しますか？", "This restores archive “{archive}” into target project “{project}”. Even if it fails, some files may already have been copied, and it is not retried automatically. Continue?"],
-  ["restore.notStarted", "Archive restoreは開始されませんでした。", "The archive restore was not started."],
-  ["export.confirm", "新しいarchive “{name}” を作成します。既存archiveは上書きされません。続行しますか？", "This creates the new archive “{name}”. Existing archives are not overwritten. Continue?"],
-  ["export.notStarted", "Archive exportは開始されませんでした。", "The archive export was not started."],
+  ["restore.confirmationInvalid", "アーカイブ復元の確認内容が正しくありません。アーカイブ名、復元先のプロジェクトキー、既存の履歴がないことの確認を見直してください。", "The archive restore confirmation is invalid. Check the archive name, the target project key, and the empty-history confirmation."],
+  ["restore.confirm", "アーカイブ「{archive}」を復元先のプロジェクト「{project}」へ復元します。失敗時もファイルの一部がコピー済みの可能性があり、自動再試行は行いません。続行しますか？", "This restores archive “{archive}” into target project “{project}”. Even if it fails, some files may already have been copied, and it is not retried automatically. Continue?"],
+  ["restore.notStarted", "アーカイブの復元は開始されませんでした。", "The archive restore was not started."],
+  ["export.confirm", "新しいアーカイブ「{name}」を作成します。既存のアーカイブは上書きされません。続行しますか？", "This creates the new archive “{name}”. Existing archives are not overwritten. Continue?"],
+  ["export.notStarted", "アーカイブの書き出しは開始されませんでした。", "The archive export was not started."],
   ["export.nameExists", "同じ名前のアーカイブが既にあります。新しい名前を指定してください。", "An archive with this name already exists. Use a new name."],
-  ["fsck.confirm", "Read-only fsckを開始します。大きなrepositoryでは完了まで時間がかかる場合があります。続行しますか？", "This starts a read-only fsck. It can take a while on a large repository. Continue?"],
-  ["fsck.notStarted", "Integrity checkは開始されませんでした。", "The integrity check was not started."],
+  ["fsck.confirm", "読み取り専用で整合性の確認を開始します。大きなリポジトリでは完了まで時間がかかる場合があります。続行しますか？", "This starts a read-only fsck. It can take a while on a large repository. Continue?"],
+  ["fsck.notStarted", "整合性の確認は開始されませんでした。", "The integrity check was not started."],
   ["decision.receiptInvalid", "記録済みcreator receiptが不正です。", "The committed creator receipt is invalid."],
   ["decision.committedWithoutReport", "Decisionは {head} で記録されました。完全なレポートは取得できません。下の永続receiptを確認し、保管してください。", "Decision committed at {head}. The full report is unavailable; inspect and retain the durable receipt below."],
   ["decision.thisSession", "このセッション", "this session"],
@@ -241,6 +243,21 @@ export class SynapseApiError extends Error {
   }
 }
 
+/**
+ * A request that ended without any HTTP response, for example because the
+ * local server stopped. It stays a TypeError like the browser's own fetch
+ * failure, but carries a localized next step instead of browser wording such
+ * as "Failed to fetch". A change may already have taken effect before the
+ * connection was lost, and its page still holds the input, so a write is told
+ * to check before retrying instead of to reload.
+ */
+export class SynapseNetworkError extends TypeError {
+  constructor(cause, write = false) {
+    super(t(write ? "error.networkWrite" : "error.network"), { cause });
+    this.name = "SynapseNetworkError";
+  }
+}
+
 function readMetaContent(selector) {
   const element = document.querySelector(selector);
   return element instanceof HTMLMetaElement ? element.content.trim() : "";
@@ -302,7 +319,9 @@ export function apiFetch(input, init = {}) {
     headers.set("Accept", "application/json, application/problem+json");
   }
 
-  return window.fetch(request ? new Request(url, request) : url, {
+  // Build the request first: invalid input, such as a GET with a body, throws
+  // its own error here and is never reported as a lost connection.
+  const prepared = new Request(request ? new Request(url, request) : url, {
     ...init,
     headers,
     cache: "no-store",
@@ -310,6 +329,14 @@ export function apiFetch(input, init = {}) {
     mode: "same-origin",
     redirect: "error",
     referrerPolicy: "no-referrer",
+  });
+  return window.fetch(prepared).catch((error) => {
+    // A cancelled request rejects with its signal's reason, whatever it is.
+    if (prepared.signal.aborted) throw prepared.signal.reason;
+    // Otherwise a TypeError means no HTTP response arrived (the API never
+    // redirects). HTTP problems resolve and keep their own handling.
+    if (!(error instanceof TypeError)) throw error;
+    throw new SynapseNetworkError(error, prepared.method !== "GET" && prepared.method !== "HEAD");
   });
 }
 
@@ -1053,6 +1080,35 @@ export function enhanceCreatorUploads(root = document) {
       });
       target.hidden = false;
     };
+    // A file input stays invalid while its location check runs. Native
+    // validation alone made an early click look ignored, so the submit
+    // control is disabled and a live region beside it says why until every
+    // check ends. That region is the check's own, so a submission result in
+    // the form status stays as it was. Only the transition is applied, and
+    // ending it restores each button's earlier state.
+    const checkStatus = form.querySelector("[data-creator-check-status]");
+    let checkingShown = false;
+    const disabledBeforeCheck = new Map();
+    const syncChecking = () => {
+      const checking = fields.some((field) => states.get(field.input)?.checking === true);
+      if (checking === checkingShown) return;
+      checkingShown = checking;
+      // While a request is pending, setBusy owns the controls; record the
+      // state it will restore instead of changing them now.
+      const busy = form.getAttribute("aria-busy") === "true";
+      for (const button of form.querySelectorAll("[data-synapse-submit]")) {
+        const current = busy ? CONTROL_DISABLED_STATE.get(button) ?? button.disabled : button.disabled;
+        const next = checking ? true : disabledBeforeCheck.get(button) ?? current;
+        if (checking) disabledBeforeCheck.set(button, current);
+        else disabledBeforeCheck.delete(button);
+        if (busy) CONTROL_DISABLED_STATE.set(button, next);
+        else button.disabled = next;
+      }
+      if (checkStatus instanceof HTMLElement) {
+        checkStatus.textContent = checking ? t("upload.locationChecking") : "";
+        checkStatus.hidden = !checking;
+      }
+    };
     const update = async (field) => {
       if (!active) return;
       release(field);
@@ -1071,15 +1127,23 @@ export function enhanceCreatorUploads(root = document) {
       field.input.setCustomValidity(error);
       field.input.setAttribute("aria-invalid", String(Boolean(error)));
       summary();
-      if (!file) return;
+      // A replacement that starts a new check keeps the pending state without
+      // a flicker; the paths that start none end it here.
+      if (!file) {
+        syncChecking();
+        return;
+      }
       if (error) {
         field.status.textContent = error;
         field.status.dataset.tone = "error";
+        syncChecking();
         return;
       }
       field.input.setCustomValidity(t("upload.locationChecking"));
       field.input.setAttribute("aria-invalid", "true");
-      try { const result = await selectedImageLocationMetadata(file); if (!isCurrent()) return; if (field.metadata && result !== "no_gps_found") { field.metadata.textContent = t(result === "gps_found" ? "upload.locationFound" : "upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } catch { if (isCurrent() && field.metadata) { field.metadata.textContent = t("upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } finally { if (isCurrent()) { field.input.setCustomValidity(""); field.input.setAttribute("aria-invalid", "false"); } }
+      state.checking = true;
+      syncChecking();
+      try { const result = await selectedImageLocationMetadata(file); if (!isCurrent()) return; if (field.metadata && result !== "no_gps_found") { field.metadata.textContent = t(result === "gps_found" ? "upload.locationFound" : "upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } catch { if (isCurrent() && field.metadata) { field.metadata.textContent = t("upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } finally { state.checking = false; if (isCurrent()) { field.input.setCustomValidity(""); field.input.setAttribute("aria-invalid", "false"); syncChecking(); } }
       field.status.textContent = t("upload.previewLoading");
       try {
         // Read only the signature before allocating a URL. File.type and the

@@ -165,6 +165,8 @@ const {
   LOCAL_MESSAGES,
   LOCAL_MESSAGE_ENTRY_COUNT,
   SUPPORTED_LOCALES,
+  SynapseNetworkError,
+  apiFetch,
   applyDeviceDateDefaults,
   enhanceApiForms,
   formRequest,
@@ -458,8 +460,8 @@ const successfulResponses = [
     },
   }),
 ];
-window.fetch = async (url, init) => {
-  capturedRequests.push({ url: String(url), init });
+window.fetch = async (request) => {
+  capturedRequests.push({ url: request.url, method: request.method, headers: request.headers, body: await request.text() });
   return successfulResponses.shift();
 };
 confirmResult = true;
@@ -474,16 +476,16 @@ await submitEnhancedForm({
   submitter: successfulButton,
   preventDefault() {},
 });
-assert.deepEqual(JSON.parse(capturedRequests[0].init.body), {
+assert.deepEqual(JSON.parse(capturedRequests[0].body), {
   archive_name: "aaa-valid",
   confirm_target_project_key: "demo",
   confirm_empty_target: true,
 });
 assert.equal(capturedRequests[0].url, `${ORIGIN}/api/v1/projects/demo/archive-restores`);
-assert.equal(capturedRequests[0].init.method, "POST");
-assert.equal(capturedRequests[0].init.headers.get("X-Synapse-Local-Token"), "a".repeat(64));
+assert.equal(capturedRequests[0].method, "POST");
+assert.equal(capturedRequests[0].headers.get("X-Synapse-Local-Token"), "a".repeat(64));
 assert.deepEqual(
-  capturedRequests.slice(1).map(({ url, init }) => [url, init.method]),
+  capturedRequests.slice(1).map(({ url, method }) => [url, method]),
   [
     [`${ORIGIN}/api/v1/operations/${operationId}`, "GET"],
     [`${ORIGIN}/api/v1/operations/${operationId}`, "GET"],
@@ -696,4 +698,79 @@ assert.equal(revealed.input.value, "session-2026-12-11-1");
 assert.equal(revealed.hint.hidden, false);
 assert.equal(revealed.input.getAttribute("aria-describedby"), "field-hint default-hint exists-notice");
 
-console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore default_names");
+// A rejected fetch means no HTTP response arrived (for example, the server
+// stopped). It gets an actionable localized message instead of browser
+// wording: a read says to reload, and a change, whose input the page still
+// holds, says to check whether it took effect before retrying. Invalid
+// requests, cancellation, and HTTP problems keep their own errors.
+const networkFailure = async () => { throw new TypeError("Failed to fetch"); };
+const readMessage = {
+  en: "Cannot reach SynapseGit Local. Check that the server is running, then reload the page.",
+  ja: "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。",
+};
+const writeMessage = {
+  en: "Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page.",
+  ja: "SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。",
+};
+const fetchBeforeNetworkTests = window.fetch;
+try {
+  for (const [lang, fetchImpl, expected] of [
+    ["en", networkFailure, writeMessage.en],
+    ["ja", networkFailure, writeMessage.ja],
+    ["en", async () => { throw new DOMException("The operation was aborted.", "AbortError"); }, "Request cancelled."],
+    ["en", async () => new Response(JSON.stringify({ code: "storage_error", detail: "disk unavailable" }), {
+      status: 503,
+      headers: { "Content-Type": "application/problem+json" },
+    }), "The local storage could not be accessed. Try again later. (Details: disk unavailable)"],
+  ]) {
+    document.documentElement.lang = lang;
+    window.fetch = fetchImpl;
+    const networkForm = new FakeForm({
+      action: `${ORIGIN}/api/v1/projects/demo/operations/fsck`,
+      fields: [["confirm_project_key", "demo"]],
+      dataset: { synapseApiForm: "json" },
+    });
+    await submitEnhancedForm({ currentTarget: networkForm, submitter: new FakeButton(networkForm), preventDefault() {} });
+    assert.equal(networkForm.status.textContent, expected);
+    assert.equal(networkForm.status.dataset.tone, "error");
+    assert.equal(networkForm.getAttribute("aria-busy"), "false");
+  }
+
+  for (const lang of ["en", "ja"]) {
+    document.documentElement.lang = lang;
+    window.fetch = networkFailure;
+    for (const [init, expected] of [
+      [{}, readMessage[lang]],
+      [{ method: "HEAD" }, readMessage[lang]],
+      [{ method: "POST", body: "{}" }, writeMessage[lang]],
+      [{ method: "DELETE" }, writeMessage[lang]],
+    ]) {
+      await assert.rejects(apiFetch("/api/v1/projects", init), (error) =>
+        error instanceof SynapseNetworkError && error instanceof TypeError &&
+        error.message === expected && error.cause instanceof TypeError);
+    }
+  }
+  document.documentElement.lang = "en";
+
+  let sent = false;
+  window.fetch = async () => { sent = true; return jsonResponse({}); };
+  await assert.rejects(async () => apiFetch("/api/v1/projects", { method: "GET", body: "{}" }), (error) =>
+    error instanceof TypeError && !(error instanceof SynapseNetworkError));
+  assert.equal(sent, false, "an invalid request is never sent");
+
+  // fetch rejects with the signal's reason; a TypeError reason stays itself.
+  window.fetch = (request) => new Promise((_, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+  });
+  for (const reason of [new TypeError("cancelled by the page"), new DOMException("Aborted", "AbortError")]) {
+    const controller = new AbortController();
+    const pending = apiFetch("/api/v1/projects", { method: "POST", body: "{}", signal: controller.signal });
+    controller.abort(reason);
+    await assert.rejects(pending, (error) => error === reason);
+  }
+} finally {
+  window.fetch = fetchBeforeNetworkTests;
+  document.documentElement.lang = "en";
+}
+
+console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore default_names network_error");
