@@ -110,7 +110,8 @@ milestone.
   again in a new session. A stop requested during startup takes effect once the
   server has started, instead of interrupting the creation of a repository.
   Closing the terminal now stops a server started with `nohup` as well; to
-  keep one running, use `tmux`, `screen`, `setsid`, or a service manager.
+  keep one running, use `tmux`, `screen`, or a service manager; on Linux,
+  `setsid` also works.
   `kill -9` or a crash still cannot close the repository.
 - The `read_only_source_busy` message says what to do. Stop every program that
   uses the repository's database: SynapseGit, SQLite tools, and a service

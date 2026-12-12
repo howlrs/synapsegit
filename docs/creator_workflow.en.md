@@ -160,6 +160,7 @@ from values displayed in the browser.
 From v1.4.0, `annotations` and each element of its `pins`
 array must be JSON objects. A malformed pin request is rejected before it
 consumes the pending review, so the person can correct the request and decide normally.
+Since v1.6.0, the whole decision request must be a JSON object as well.
 If an older stored extension has an unsupported or malformed pin shape, its
 pins are unavailable, while the verified decision itself stays readable.
 

@@ -108,8 +108,8 @@ require the process-local custom token header; server-rendered read and
 diagnostics views remain available without it.
 
 Send JSON objects for Human Decision, session reuse, staged Inbox review,
-`fsck`, archive export and restore, and presentation sidecar requests. The
-localhost API rejects positional arrays with HTTP 400 `local_request_denied`,
+`fsck`, archive export and restore, and presentation sidecar requests. Since
+v1.6.0, the localhost API rejects positional arrays with HTTP 400 `local_request_denied`,
 the same error returned for malformed request JSON.
 
 ![SynapseGit Localのproject dashboard。creator sessions、Refs、最近のreflogを表示](../../docs/assets/synapse-local/project-dashboard.png)
