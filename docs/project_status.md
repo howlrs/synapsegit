@@ -2,25 +2,27 @@
 
 Audience: users、contributors、maintainers
 Status: public project snapshot
-Applies to: v1.5.0 stable release
-Last verified: 2026-11-07
+Applies to: v1.6.0 stable release
+Last verified: 2026-12-12
 
-v1.5.0は、AIエージェントがInboxへ候補を置き、人がlocalhost UIで画像を確認して判断する
+v1.6.0は、AIエージェントがInboxへ候補を置き、人がlocalhost UIで画像を確認して判断する
 local single-user向けのreleaseである。v1形式は[互換性方針](./compatibility.md)に従って凍結済みで、
 formal Core Stage 1は別の研究として続ける。
 実利用者3〜5人の評価は未実施であり、人間のUX評価・参加者数・Human Decisionの実績は主張しない。
 [#192](https://github.com/howlrs/synapsegit/issues/192)では、v1.0.0公開条件としてCodex、Gemini、Claudeが
 4件の隔離したAIモック環境で主要フローを実運用試験し、localhost UIを目視確認した。Gemini・Claudeの独立reviewを受け、公開条件2を満たすと判断し、PR #197のmergeでIssueを完了した。合成素材でのrehearsalは実利用者評価の結果ではない。
-両platformの手順は[v1.5.0 release notes](./releases/v1.5.0.md)を使う。
+両platformの手順は[v1.6.0 release notes](./releases/v1.6.0.md)を使う。
 
-tagged v1.5.0 sourceのworkspace librariesには、generic regular-file application向けのsource-level C1
+tagged v1.6.0 sourceのworkspace librariesには、generic regular-file application向けのsource-level C1
 boundaryが含まれる。これはdeterministic mapper／bounded checkout、固定v1 JSON contract、sequential
 Proposal／Decision workflow、host-authenticated one-shot approval、Proposal／Decision CAS前後を別SQLite
 journalへ結ぶ明示的なrestart recovery／reconciliation orchestration、local public projectionである。
-v1.5.0 release archiveは一つの`synapse` executableと相対compatibility symlinkで、Core、loopback UI、presentation commandを提供する。このboundaryのHTTP／CLI／browser UI、新binary、model
+v1.6.0 release archiveは一つの`synapse` executableと相対compatibility symlinkで、Core、loopback UI、presentation commandを提供する。このboundaryのHTTP／CLI／browser UI、新binary、model
 invocation、remote publish、durable identity／ACL、multi-process linearizability、production serviceを提供しない。
 
 ## 現在の成果
+
+- v1.6.0は、同じOriginal／Currentを記録したAI案を並べる候補比較ページを追加し、取り込みとarchive書き出しに未使用の名前を提案し、`--open`で既定のブラウザを開けるようにする。端末を閉じたとき（SIGHUP）とSIGTERMでもserverを安全に停止し、画面の表示が完了直後の取り込みのreviewを失わせる競合、人の判断などのAPIがJSON配列を受理していた不具合を直す。Core形式・canonical bytes・OID・schema・archive・JSON session APIは変更しない
 
 - v1.5.0は、`synapse repair`で壊れた・欠けたobjectを良い写しから戻せるようにする。Finder／Explorerが残すfileでrepositoryが止まらないようにし、`fsck`が途中で打ち切らず全ての損傷を報告するようにする。1回の検査で各objectを1度だけ読み、Creator workflowのrepository上限を16 GiBへ上げる。
 
@@ -47,19 +49,19 @@ invocation、remote publish、durable identity／ACL、multi-process linearizabi
 - complete Creator sessionの**非公開の記録を保存（JSON）**。操作時に既存の認証付きsession detailを改めて検証して取得し、`{"state":"complete","report":{...}}`を非公開JSONとして保存する。pending／incompleteには表示せず、再取得した記録の検証に失敗した場合は保存しない。理由、`generation_note`、annotation／pin、internal ID、source lineageを含み得るため、public bundleやrepository backupとは別であり、CLI JSON documentと交換可能ではない
 - `creator-run --generation-note-file`によるprivate・user-declared生成メモの記録。通常archive／local reportには残るが、public bundleへは出力しない
 - project、session、evidence、画像を読むloopback-only localhost UI
-- v1.5.0より新しいbuildの`synapse serve`／`synapse-local`は、`--open`で表示したloopback originを既定のブラウザ（macOS `open`、Linux `xdg-open`）で開き、開けない場合はURLを示してserveを続ける。`--project`なしの起動では次の操作を案内し、exit code 1は維持する。project登録の保存は未実装
+- v1.6.0以降の`synapse serve`／`synapse-local`は、`--open`で表示したloopback originを既定のブラウザ（macOS `open`、Linux `xdg-open`）で開き、開けない場合はURLを示してserveを続ける。`--project`なしの起動では次の操作を案内し、exit code 1は維持する。project登録の保存は未実装
 - header選択式の日本語・英語localhost UI。選択はbrowser cookieに保持し、対応する`Accept-Language`、日本語の順で解決する。利用者入力・保存済みtext、API identifier、error codeは翻訳しない
 - pending／complete sessionで、表示可能な2画像の選択、全体表示／100%／200%拡大、同寸法画像の重ね表示と0〜100%の不透明度、keyboard操作、狭い画面の縦配置を提供するread-only比較ビュー（位置合わせ・差分解析は行わない）
 - プロジェクト画面では未検証のbounded（最大200件）セッション概要をレビュー待ち優先・最近のRef更新順で表示し、状態／判断で絞り込める。概要にはSubject、Creator、判断、ordering time／time basis、派生元を含み、理由本文は表示しない
 - 一覧外のsessionは、JavaScriptを有効にした**名前でセッションを開く**で完全一致の名前から開ける。1〜64文字の小文字開始の英数字・ハイフンだけを受けるcase-sensitive strict slugであり、検索や一覧の上限拡大ではない。存在しない名前は既存のsession-not-found errorになる
 - 完了セッションには派生先への逆リンクを表示し、取り込みとセッション一覧を保守操作より先に配置する。fsck／archive操作の確認強度は変更しない
-- v1.5.0より後のリリースでは、同じOriginal／Currentを記録したセッションのAI outputを並べる読み取り専用の候補比較ページをセッション画面から開ける（[#179](https://github.com/howlrs/synapsegit/issues/179)、[#162](https://github.com/howlrs/synapsegit/issues/162)の決定）。まとめ方は未検証の概要で、セッション一覧と同じ最大200件を比べて最大6件を表示する。記録・schema・OIDを変えず、自動選択・既定の判断・位置合わせや差分解析は行わず、判断は各セッションで行う
+- v1.6.0以降では、同じOriginal／Currentを記録したセッションのAI outputを並べる読み取り専用の候補比較ページをセッション画面から開ける（[#179](https://github.com/howlrs/synapsegit/issues/179)、[#162](https://github.com/howlrs/synapsegit/issues/162)の決定）。まとめ方は未検証の概要で、セッション一覧と同じ最大200件を比べて最大6件を表示する。記録・schema・OIDを変えず、自動選択・既定の判断・位置合わせや差分解析は行わず、判断は各セッションで行う
 - boundedな三file importとsame-process Human reviewを行うlocalhost creator UI
 - 任意の`--import-root PROJECT=INBOX`で有効になる、script出力のboundedな確認・一時保持・明示的な新規Proposal取り込み。CLIの`synapse inbox put`は、repositoryを開かず判断も記録せずに、この形式の候補を書き出す（AIエージェント経由の既定の経路）
 - 検証済みの中断Proposal／完了Deferから3画像を引き継ぎ、元の判断を変更せず別sessionで再レビューする操作
 - CLIの`creator-run`は取り込みとHuman Decisionを別実行へ分けず、同一processのone-shot authorityで一回だけ判断する。候補の事前確認はInbox、再検討はlocalhostの新session再レビューを使う
 - v0.8.0の取り込み前ローカル画像プレビュー、サイズ・選択数表示、ファイル解除、UTF-8バイト上限の即時feedback、送信中の入力固定
-- v1.5.0より後のリリースでは、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案する（[#156](https://github.com/howlrs/synapsegit/issues/156)）。名前は変更でき、使用中の名前はserverが拒否する
+- v1.6.0以降では、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案する（[#156](https://github.com/howlrs/synapsegit/issues/156)）。名前は変更でき、使用中の名前はserverが拒否する
 - v0.8.0のadopt／reject／deferの結果説明・確認、理由のUTF-8バイト数feedback、送信中の入力固定と、完了画面での記録された理由の表示（判断の変更・再開は不可）
 - current creator Ref／headと推奨actionを表示するread-only incomplete-session diagnostics
 - exact project確認、server-fixed limit、process-local job pollingを持つlocalhost `fsck` UI
@@ -166,16 +168,16 @@ v1はcaller-supplied AI attribution／execution未検証だけを受け、verifi
 
 | Item | Status |
 |---|---|
-| Localhost Inbox and fresh interrupted/Defer review | Included in v1.5.0; inspect retained Inbox bytes before a person supplies a decision; no source decision rewrite |
+| Localhost Inbox and fresh interrupted/Defer review | Included in v1.6.0; inspect retained Inbox bytes before a person supplies a decision; no source decision rewrite |
 | Public repository | Available |
-| v1.5.0 GitHub Release | [Release assets and notes](https://github.com/howlrs/synapsegit/releases/tag/v1.5.0) |
-| Linux x86_64 GNU binary | Release archive for glibc 2.34+; verify against the v1.5.0 `SHA256SUMS` |
+| v1.6.0 GitHub Release | [Release assets and notes](https://github.com/howlrs/synapsegit/releases/tag/v1.6.0) |
+| Linux x86_64 GNU binary | Release archive for glibc 2.34+; verify against the v1.6.0 `SHA256SUMS` |
 | macOS arm64 binary | Release archive built and smoke-tested on macOS 15; not signed or notarized |
-| Source build from fixed tag | Available from `v1.5.0`; Rust 1.88+ |
-| SHA-256 release checksum | The v1.5.0 `SHA256SUMS` lists both platform archives; verify before extraction |
-| Build provenance attestation | Verify the v1.5.0 archives against `refs/tags/v1.5.0`; the tag workflow checks the digest, tagged commit, and GitHub-hosted runner |
+| Source build from fixed tag | Available from `v1.6.0`; Rust 1.88+ |
+| SHA-256 release checksum | The v1.6.0 `SHA256SUMS` lists both platform archives; verify before extraction |
+| Build provenance attestation | Verify the v1.6.0 archives against `refs/tags/v1.6.0`; the tag workflow checks the digest, tagged commit, and GitHub-hosted runner |
 | Unified CLI | One physical `synapse` executable; `synapse-local` and `synapse-present` are relative compatibility symlinks |
-| Generic artifact v1 Rust sequential/durable workflow and application contract | Included in tagged v1.5.0 source/workspace libraries; explicit local journal/recovery API, not exposed as HTTP/CLI/UI, a new binary, or remote publish |
+| Generic artifact v1 Rust sequential/durable workflow and application contract | Included in tagged v1.6.0 source/workspace libraries; explicit local journal/recovery API, not exposed as HTTP/CLI/UI, a new binary, or remote publish |
 | crates.io / GHCR / OS packages | Intentionally unavailable; GitHub Releases only |
 | Source use, Fork, and redistribution terms | Custom source-available license available; not open source |
 

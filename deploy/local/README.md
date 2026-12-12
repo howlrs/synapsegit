@@ -1,6 +1,6 @@
 # Native localhost application
 
-v0.11.0で導入された生成メモと、v0.8.0で導入された判断ピン・派生セッション・公開用文章フォームは、v1.5.0でも利用できます。[Creator操作ガイド](../../docs/creator_workflow.md)に操作手順と公開v1の制限を説明しています。
+v0.11.0で導入された生成メモと、v0.8.0で導入された判断ピン・派生セッション・公開用文章フォームは、v1.6.0でも利用できます。[Creator操作ガイド](../../docs/creator_workflow.md)に操作手順と公開v1の制限を説明しています。
 
 `synapse serve` is the first creator-facing SynapseGit application. It runs as
 one native process on the user's machine and serves a browser UI only on IPv4
@@ -9,7 +9,7 @@ deployment, or a Docker workload.
 
 ## Current implementation boundary
 
-The tagged v1.5.0 implementation provides:
+The tagged v1.6.0 implementation provides:
 
 - a startup-owned catalog of local repositories;
 - project status, current Refs, and bounded reflog pages;
@@ -36,8 +36,8 @@ The tagged v1.5.0 implementation provides:
 
 The import, review, diagnostics, and browser `fsck` slices were introduced as
 the v0.3.0 localhost milestone and remain the same image-specific application
-surface in the tagged v1.5.0 binary. The generic-artifact workflow included in
-the v1.5.0 tagged source is not connected to this service or UI. The release archive
+surface in the tagged v1.6.0 binary. The generic-artifact workflow included in
+the v1.6.0 tagged source is not connected to this service or UI. The release archive
 contains one `synapse` executable and the relative `synapse-local` and
 `synapse-present` compatibility symlinks. The localhost command is `synapse serve`;
 this release adds no generic-artifact HTTP/CLI/UI or remote publish path.
@@ -56,7 +56,7 @@ The tagged v0.6.0 UI added a bounded, read-only archive listing view
 (`GET /archives` plus a dashboard section) behind an optional
 `--archive-root PATH` startup flag; the path must already exist and be a
 directory. Without `--archive-root`, the UI behaves as before and does not
-provide archive listing. The tagged v1.5.0 binary also enables
+provide archive listing. The tagged v1.6.0 binary also enables
 authenticated `POST /api/v1/projects/{projectKey}/archive-exports` when this
 root is configured. The request accepts only an exact project confirmation and
 a logical archive slug; the server uses its fixed Core-equivalent limits and
@@ -72,7 +72,7 @@ empty-target checkbox serialized as `true`, and browser confirmation, then uses
 the existing queued/polled operation API.
 The dedicated diagnostics route and server-rendered view are read-only: displayed
 Ref/head values are never accepted back as review authority and history is not
-rewritten. The tagged v1.5.0 project page also runs read-only `fsck` only after
+rewritten. The tagged v1.6.0 project page also runs read-only `fsck` only after
 the user types the exact project key. It returns `202 Accepted`, polls a random
 process-local operation ID, and displays clean/dirty aggregate counts. A dirty
 repository is a completed result with `clean=false`, not a failed job.
@@ -120,18 +120,18 @@ the same error returned for malformed request JSON.
 
 一覧の上限外にあるsessionは、**名前でセッションを開く**へ完全一致の名前を入力して開けます。名前は大文字小文字を区別し、小文字で始まる1〜64文字の小文字英数字とハイフンだけを使います。これは検索や一覧の拡張ではありません。存在しない名前は既存のsession-not-found errorになります。JavaScriptを無効にすると一覧は読めますが、この操作は使えません。
 
-v1.5.0より後のリリースでは、セッション画面から`/projects/{projectKey}/creator-sessions/{session}/candidates`の候補比較ページを開けます。開いたセッションのheadのTreeが記録するOriginal／CurrentのBlob OIDと同じ値を記録したセッションを、未検証の概要としてまとめ、共通のOriginal／Currentと各候補のAI outputを並べます。比べるのはセッション一覧と同じ最大200件の表示行だけで、各行はCommitとTreeの最大2個の構造化CAS readで比べます。表示する候補は開いたセッションを先頭に最大6件で、それらだけに一覧と同じ最大6個のreadで概要を加えます。共通のOriginal／Currentは候補と同じ一覧に同じ大きさで並べ、6件を超えた一致は追加のreadなしで名前とリンクだけを示します。開いたセッションが200件の外にあっても先頭に表示し、200件を超えるprojectではその旨を表示します。画像は既存の認証付き画像endpointで各セッションの検証済みの記録から読み、表示位置に近づいたときだけ要求します（共通の2枚と最大6枚）。各要求はproject単位の同時2件の上限に従い、失敗はその画像の欄に表示し、どの画像かを添えて支援技術へ通知します（成功した読み込みは通知しません）。このページは記録を変更せず、候補を自動で選ばず、判断は各セッション画面で行います。新しい`/api/v1` endpointはありません。project名はstartup catalogから取り、project全体の集計は読みません。CommitとTreeを読む前にOIDの種類を確かめ、Blobなど別の種類を指すものは読まずに対象外とします。開いたセッションのOriginal／Currentを読み取れない場合は候補をまとめず、画像も要求せずに警告だけを表示します。セッション画面の比較リンクの件数は同じ比較だけで数え（候補の概要は読みません。セッション画面を開くたびに、比べる最大200行のCommitとTreeと開いたセッションの2個、合わせて最大402個のobjectを追加で読みます）、6件を超える場合は「N件中6件を表示」と示し、読み取りに失敗した場合はリンクを出さずに検証済みの詳細だけを表示します。
+v1.6.0以降では、セッション画面から`/projects/{projectKey}/creator-sessions/{session}/candidates`の候補比較ページを開けます。開いたセッションのheadのTreeが記録するOriginal／CurrentのBlob OIDと同じ値を記録したセッションを、未検証の概要としてまとめ、共通のOriginal／Currentと各候補のAI outputを並べます。比べるのはセッション一覧と同じ最大200件の表示行だけで、各行はCommitとTreeの最大2個の構造化CAS readで比べます。表示する候補は開いたセッションを先頭に最大6件で、それらだけに一覧と同じ最大6個のreadで概要を加えます。共通のOriginal／Currentは候補と同じ一覧に同じ大きさで並べ、6件を超えた一致は追加のreadなしで名前とリンクだけを示します。開いたセッションが200件の外にあっても先頭に表示し、200件を超えるprojectではその旨を表示します。画像は既存の認証付き画像endpointで各セッションの検証済みの記録から読み、表示位置に近づいたときだけ要求します（共通の2枚と最大6枚）。各要求はproject単位の同時2件の上限に従い、失敗はその画像の欄に表示し、どの画像かを添えて支援技術へ通知します（成功した読み込みは通知しません）。このページは記録を変更せず、候補を自動で選ばず、判断は各セッション画面で行います。新しい`/api/v1` endpointはありません。project名はstartup catalogから取り、project全体の集計は読みません。CommitとTreeを読む前にOIDの種類を確かめ、Blobなど別の種類を指すものは読まずに対象外とします。開いたセッションのOriginal／Currentを読み取れない場合は候補をまとめず、画像も要求せずに警告だけを表示します。セッション画面の比較リンクの件数は同じ比較だけで数え（候補の概要は読みません。セッション画面を開くたびに、比べる最大200行のCommitとTreeと開いたセッションの2個、合わせて最大402個のobjectを追加で読みます）、6件を超える場合は「N件中6件を表示」と示し、読み取りに失敗した場合はリンクを出さずに検証済みの詳細だけを表示します。
 
 既知の制限: 各画像の要求は、セッション画面と同じくrepository全体の検証済みreadを行います。そのため、repository内のどこかに損傷があると、この画面の画像はすべて表示できません（セッション画面も同様に開けません）。復旧には`synapse repair`を使います。検証をセッション単位の範囲に絞るかどうかは別の設計課題です。
 
 ## Build and start
 
-Linux x86_64とmacOS arm64では、tag workflow後の[`v1.5.0` release](../../docs/releases/v1.5.0.md)に
+Linux x86_64とmacOS arm64では、tag workflow後の[`v1.6.0` release](../../docs/releases/v1.6.0.md)に
 `synapse serve`を含む検証済みbinary archiveが公開される。downloadとchecksum検証は
 [Installation guide](../../docs/install.md#install-the-linux-x86-64-release)を参照する。その他のplatformでは、
-下記のsource buildを使用する。v1.5.0の配布binaryには、三file import／same-process
+下記のsource buildを使用する。v1.6.0の配布binaryには、三file import／same-process
 Human reviewに加え、dedicated read-only diagnostics、bounded browser `fsck`
-（いずれもv0.3.0で導入し、v1.5.0でも変更なし）、任意の`--archive-root`起動flag指定時のみ
+（いずれもv0.3.0で導入し、v1.6.0でも変更なし）、任意の`--archive-root`起動flag指定時のみ
 有効なbounded read-only archive listing（v0.6.0で追加）、および認証付きbounded archive
 export／empty-target restore API（v0.7.0で追加）と、v0.8.0のproject-page browser controlが含まれる。
 complete Creator sessionの**非公開の記録を保存（JSON）**は、操作時に既存の認証付きdetail endpointを
@@ -211,7 +211,7 @@ OS-selected development port.
   --port 8788
 ```
 
-In builds newer than v1.5.0, `--open` opens the printed origin in the default
+Since v1.6.0, `--open` opens the printed origin in the default
 browser once the server is listening. The process looks for `open` on macOS or
 `xdg-open` on Linux only in the absolute directories listed in `PATH`; empty
 and relative entries, which would mean the folder the server was started from,
@@ -224,8 +224,8 @@ the process prints `Could not open a browser; open <origin> yourself.` and
 keeps serving. On other platforms `--open` always prints that line.
 
 Starting with no `--project`, `--label`, or `--import-root` (for example, just
-`synapse serve` or `synapse-local`) starts no server. In builds newer than
-v1.5.0 it prints, on stderr, what the application is for, that the project
+`synapse serve` or `synapse-local`) starts no server. Since
+v1.6.0 it prints, on stderr, what the application is for, that the project
 folder must exist and that an empty folder becomes a new project, an example
 command with `$HOME` left unexpanded that also sets `--archive-root` and
 `--open`, that `--archive-root` (an existing folder outside the project folder)
@@ -268,7 +268,7 @@ publication of source-private rationale.
 All three choices complete the single decision flow. **Defer does not allow
 changing or reopening that session's decision in this Pilot.** Pending review
 still requires the same server process, and restart recovery is unchanged.
-These review and rationale display improvements are included in tagged v1.5.0.
+These review and rationale display improvements are included in tagged v1.6.0.
 
 ### Check selected files before import (v0.8.0)
 
@@ -309,11 +309,11 @@ took effect before trying again, and the input stays on the page; after a
 read, such as loading an image, it asks you to reload.
 Replacing or clearing a file, resetting the form, or leaving the page releases
 its preview URL. This preflight UI requires JavaScript and is included in the
-tagged v1.5.0 binary.
+tagged v1.6.0 binary.
 
 ### Suggested session and archive names
 
-In releases after v1.5.0, the Import form's session name and the Archive
+Since v1.6.0, the Import form's session name and the Archive
 export form's archive name start with a suggested name that you can change.
 The session name is `session-YYYY-MM-DD-N` with the smallest `N` from 1 that
 no creator-session Ref in the project uses. The archive name is
@@ -372,7 +372,7 @@ successfully decoded inline PNG/JPEG/GIF/WebP responses enter it. Other media
 retain their download-only behavior; corrupt or unsupported raster data shows
 an error on its card. Comparison is unavailable without JavaScript and does
 not add evidence access or recovery to incomplete sessions. The comparison
-dialog is included in the v1.5.0 tagged binary.
+dialog is included in the v1.6.0 tagged binary.
 
 ### Review an interrupted or deferred proposal again
 
@@ -420,7 +420,7 @@ returns an empty list — this is the same as a configured-but-empty root, so
 the response alone cannot distinguish "not configured" from "configured but
 empty".
 
-On the tagged v1.5.0 binary, the same option also enables the archive export
+On the tagged v1.6.0 binary, the same option also enables the archive export
 and empty-target restore APIs and sets `archive_export=true` and
 `archive_restore=true` in each project capability response. Without it, export
 and restore requests fail before job reservation with `service_unavailable`.

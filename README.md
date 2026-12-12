@@ -5,7 +5,7 @@
 [English](./README.md) | [日本語](./README.ja.md)
 
 [![CI](https://github.com/howlrs/synapsegit/actions/workflows/ci.yml/badge.svg)](https://github.com/howlrs/synapsegit/actions/workflows/ci.yml)
-[![v1.5.0](https://img.shields.io/badge/release-v1.5.0-0a7f3f)](https://github.com/howlrs/synapsegit/releases/tag/v1.5.0)
+[![v1.6.0](https://img.shields.io/badge/release-v1.6.0-0a7f3f)](https://github.com/howlrs/synapsegit/releases/tag/v1.6.0)
 ![Linux x86_64](https://img.shields.io/badge/binary-Linux%20x86__64-555)
 ![macOS arm64](https://img.shields.io/badge/binary-macOS%20arm64-555)
 [![License: source-available](https://img.shields.io/badge/license-source--available-blue)](./LICENSE)
@@ -30,7 +30,7 @@ To see whether this fits your practice, try it on one variation. When you return
 
 Use an AI agent that can read files and run terminal commands on your computer. Follow the instructions for your platform to verify the release archive and install `synapse`. The prebuilt release runs without Rust. [Linux x86_64 (glibc 2.34+)](./docs/install.md#install-the-linux-x86-64-release) · [Mac with Apple Silicon](./docs/install.md#install-the-macos-arm64-release)
 
-For help with installation, give the agent the instructions for your platform and ask, “Verify and install v1.5.0 for this computer using these instructions, then show me the folder containing the samples.”
+For help with installation, give the agent the instructions for your platform and ask, “Verify and install v1.6.0 for this computer using these instructions, then show me the folder containing the samples.”
 
 Open the extracted release folder in your agent and paste this request. The sample uses three images of a fictional mural.
 
@@ -60,7 +60,7 @@ synapse init "$HOME/SynapseGit/demo"
 synapse serve --project "demo=$HOME/SynapseGit/demo"
 ```
 
-Open the printed URL and select the three files on the project's **Import** page. Builds newer than v1.5.0 can open it for you: add `--open` to the `synapse serve` command. For a CLI-only walkthrough using `creator-run` to record a decision and `creator-report` to read it back, follow the [15-minute mural tutorial](./docs/tutorial/README.md).
+Open the printed URL and select the three files on the project's **Import** page. To open the URL in your browser automatically, add `--open` to the `synapse serve` command. For a CLI-only walkthrough using `creator-run` to record a decision and `creator-report` to read it back, follow the [15-minute mural tutorial](./docs/tutorial/README.md).
 
 ## See how a painter used it
 
@@ -81,12 +81,12 @@ In [Painting over *The Starry Night*](./docs/examples/starry-night/README.md), t
 - SynapseGit runs locally for one person. Image generation happens in your usual tool. The SynapseGit browser interface listens only on `127.0.0.1`.
 - You judge the images visually. SynapseGit checks file contents and record integrity. Those checks cannot establish authorship, rights, model execution or changes to a physical work.
 - Reasons and prompts belong to the private record and its backups. A public bundle excludes raw images and private notes. [Privacy and trust summary](./docs/security_model.en.md)
-- The v1.5.0 binaries support Linux x86_64 and macOS arm64. Linux ARM64 requires a source build. Windows is unsupported. [Installation guide](./docs/install.md)
+- The v1.6.0 binaries support Linux x86_64 and macOS arm64. Linux ARM64 requires a source build. Windows is unsupported. [Installation guide](./docs/install.md)
 - You can try SynapseGit on your computer for non-commercial evaluation. Commercial, production or hosted use requires separate written permission. [License](./LICENSE)
 
 ## Releases and compatibility
 
-Release archives include SHA-256 checksums and build-provenance attestations. The object, identifier and archive formats are stable within v1.x, and repositories and archives from earlier releases remain readable. [v1.5.0 downloads and verification](https://github.com/howlrs/synapsegit/releases/tag/v1.5.0) · [Changelog](./CHANGELOG.md) · [Compatibility policy](./docs/compatibility.md)
+Release archives include SHA-256 checksums and build-provenance attestations. The object, identifier and archive formats are stable within v1.x, and repositories and archives from earlier releases remain readable. [v1.6.0 downloads and verification](https://github.com/howlrs/synapsegit/releases/tag/v1.6.0) · [Changelog](./CHANGELOG.md) · [Compatibility policy](./docs/compatibility.md)
 
 ## Support and license
 

@@ -37,10 +37,10 @@
 > [3枚の割り当てと記録済み判断を見る](https://github.com/howlrs/synapsegit-starry-night/tree/45db60e3497f5392a9fb93135698021d23e42059)。公開bundleへのリンクもあります。
 >
 > 参照した2026-10-09の記録には5件のHuman `adopt`判断があります。これは開発者本人の事例で、採用は提案bytesを選んだ記録であり、地図どおりに物理制作したことは示しません。
-> 最初は配布版に入っている壁画の3枚で試せます。手元のファイルとターミナルを扱えるAIエージェントに「壁画の3枚を見比べられる画面を用意して」と頼み、開いた画面でご自身が採否を決めます。準備に使う手順も同梱しています。[AIエージェント向けガイド](https://github.com/howlrs/synapsegit/blob/v1.5.0/docs/ai_agent_guide.ja.md)
+> 最初は配布版に入っている壁画の3枚で試せます。手元のファイルとターミナルを扱えるAIエージェントに「壁画の3枚を見比べられる画面を用意して」と頼み、開いた画面でご自身が採否を決めます。準備に使う手順も同梱しています。[AIエージェント向けガイド](https://github.com/howlrs/synapsegit/blob/v1.6.0/docs/ai_agent_guide.ja.md)
 >
 > ご自身の工程で、基準・直前の状態・候補の3枚に対応する場面があれば、[利用・評価の質問窓口](https://github.com/howlrs/synapsegit/issues/new?template=question.yml)へ、その場面を文章でお知らせください。非公開の画像を添付する必要はありません。
-> 商用・production利用には別途書面での許可が必要です。まずは[ライセンス](https://github.com/howlrs/synapsegit/blob/v1.5.0/LICENSE)の範囲での評価をご検討ください。
+> 商用・production利用には別途書面での許可が必要です。まずは[ライセンス](https://github.com/howlrs/synapsegit/blob/v1.6.0/LICENSE)の範囲での評価をご検討ください。
 
 この下書きは送信していません。公開記事・SNS用には、3画像の説明、参照日、記録済みの5件の判断を
 一緒に載せ、詳しいコマンドは事例へのリンクで案内します。

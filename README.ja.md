@@ -5,7 +5,7 @@
 [English](./README.md) | [日本語](./README.ja.md)
 
 [![CI](https://github.com/howlrs/synapsegit/actions/workflows/ci.yml/badge.svg)](https://github.com/howlrs/synapsegit/actions/workflows/ci.yml)
-[![v1.5.0](https://img.shields.io/badge/release-v1.5.0-0a7f3f)](https://github.com/howlrs/synapsegit/releases/tag/v1.5.0)
+[![v1.6.0](https://img.shields.io/badge/release-v1.6.0-0a7f3f)](https://github.com/howlrs/synapsegit/releases/tag/v1.6.0)
 ![Linux x86_64](https://img.shields.io/badge/binary-Linux%20x86__64-555)
 ![macOS arm64](https://img.shields.io/badge/binary-macOS%20arm64-555)
 [![License: source-available](https://img.shields.io/badge/license-source--available-blue)](./LICENSE)
@@ -30,7 +30,7 @@
 
 手元のファイルを読んでターミナルでコマンドを実行できるAIエージェントを使います。まず対応環境の手順に沿って配布ファイルを検証し、`synapse`をインストールします。配布版の利用にはRustは不要です。[Linux x86_64（glibc 2.34以降）](./docs/install.md#install-the-linux-x86-64-release) ／ [Apple Silicon搭載Mac](./docs/install.md#install-the-macos-arm64-release)
 
-インストールもエージェントに任せるなら、上の手順を渡し、「この環境用のv1.5.0を手順どおり検証してインストールし、サンプルの入ったフォルダを教えて」と頼めます。
+インストールもエージェントに任せるなら、上の手順を渡し、「この環境用のv1.6.0を手順どおり検証してインストールし、サンプルの入ったフォルダを教えて」と頼めます。
 
 展開した配布フォルダをエージェントで開き、次の依頼文を貼り付けてください。教材は架空の壁画の画像です。
 
@@ -60,7 +60,7 @@ synapse init "$HOME/SynapseGit/demo"
 synapse serve --project "demo=$HOME/SynapseGit/demo"
 ```
 
-表示されたURLを開き、プロジェクトの「取り込む」で3枚を選びます。v1.5.0より新しいbuildでは、`synapse serve`に`--open`を付けると、このURLが既定のブラウザで開きます。コマンドだけで判断とレポートの確認まで進める手順もあります。[15分 壁画チュートリアル](./docs/tutorial/README.ja.md)
+表示されたURLを開き、プロジェクトの「取り込む」で3枚を選びます。`synapse serve`に`--open`を付けると、このURLが既定のブラウザで自動的に開きます。コマンドだけで判断とレポートの確認まで進める手順もあります。[15分 壁画チュートリアル](./docs/tutorial/README.ja.md)
 
 ## 実際の作品ではどう使う？
 
@@ -81,12 +81,12 @@ synapse serve --project "demo=$HOME/SynapseGit/demo"
 - SynapseGitは1人で使うローカルアプリです。画像生成は普段のツールで行います。SynapseGitの画面は `127.0.0.1` だけで開きます。
 - 見た目は自分の目で比較します。自動検証の対象はファイルの内容と記録の整合性です。作者、権利、モデルの実行、現物がどう変わったかは、この記録からは証明できません。
 - 理由やプロンプトは非公開の制作記録で、通常のバックアップにも含まれます。公開用のファイルには元画像や非公開メモは入りません。[データの扱い](./docs/security_model.md)
-- v1.5.0の配布版はLinux x86_64とmacOS arm64に対応します。Linux ARM64はソースからのビルドが必要です。Windowsはサポート対象外です。[インストール手順](./docs/install.md)
+- v1.6.0の配布版はLinux x86_64とmacOS arm64に対応します。Linux ARM64はソースからのビルドが必要です。Windowsはサポート対象外です。[インストール手順](./docs/install.md)
 - 自分の環境で非商用評価として試せます。商用・本番・ホスティング利用には別途書面での許可が必要です。[ライセンス](./LICENSE)
 
 ## リリースと互換性
 
-v1.5.0の配布ファイルには、SHA-256チェックサムとビルド元を確認するための証明が付いています。v1.xでは記録の形式を維持しており、過去のリリースで作った記録とバックアップを読み込めます。[v1.5.0の配布ファイルと検証情報](https://github.com/howlrs/synapsegit/releases/tag/v1.5.0) ／ [変更履歴](./CHANGELOG.md) ／ [互換性方針](./docs/compatibility.md)
+v1.6.0の配布ファイルには、SHA-256チェックサムとビルド元を確認するための証明が付いています。v1.xでは記録の形式を維持しており、過去のリリースで作った記録とバックアップを読み込めます。[v1.6.0の配布ファイルと検証情報](https://github.com/howlrs/synapsegit/releases/tag/v1.6.0) ／ [変更履歴](./CHANGELOG.md) ／ [互換性方針](./docs/compatibility.md)
 
 ## サポートとライセンス
 

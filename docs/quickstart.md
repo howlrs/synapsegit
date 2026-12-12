@@ -252,7 +252,7 @@ synapse present export <repo> <output-dir> [--session <id>] [--presentation <pre
 synapse present preview <bundle-dir>
 ```
 
-`synapse serve`の`--project`は1つ以上必要で、繰り返し指定できる。`--open`はv1.5.0より新しいbuildだけが受け付ける。
+`synapse serve`の`--project`は1つ以上必要で、繰り返し指定できる。`--open`はv1.6.0以降だけが受け付ける。
 
 `cargo run` を使う場合は Cargo と CLI 引数の間に `--` が必要である。
 
