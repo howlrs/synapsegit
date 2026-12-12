@@ -8,26 +8,31 @@ use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use serde::de::DeserializeOwned;
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+use std::time::SystemTime;
 use synapse_local_service::{
     ArchiveExportRequest, ArchiveRestoreRequest, ArchiveResultKind,
     BeginReuseCreatorSessionRequest, BeginStagedImportInboxRequest, CreatorDecisionRequest,
-    CreatorDecisionResponse, CreatorImage, CreatorSessionState, HealthResponse, ImageRole,
-    LocalService, OperationKind, OperationResult, OperationState, Problem as ServiceProblem,
-    ProjectConfirmation, ReflogQuery, ServiceError,
+    CreatorDecisionResponse, CreatorImage, HealthResponse, ImageRole, LocalService,
+    MAX_CREATOR_CANDIDATES, MAX_CREATOR_SESSION_SUMMARIES, OperationKind, OperationResult,
+    OperationState, PresentationSidecarRequest, Problem as ServiceProblem, ProjectConfirmation,
+    ReflogQuery, ServiceError, creator_session_for_ref,
 };
 
+use crate::default_names::{DatedSuggestions, suggest_archive_name, suggest_session_name};
 use crate::i18n::{Locale, Messages};
 use crate::problem::problem_response;
 use crate::staging::{StagedCreatorUpload, StagedDerivedUpload};
 use crate::state::{AppState, BlockingError, OperationRegistryError};
 use crate::templates::{
-    DeriveTemplate, ErrorTemplate, IndexTemplate, ProjectTemplate, ReuseTemplate, SessionTemplate,
+    CandidatesTemplate, DeriveTemplate, ErrorTemplate, IndexTemplate, ProjectTemplate,
+    ReuseTemplate, SessionTemplate,
 };
 use crate::views::{
-    ArchiveView, HttpFailure, ProjectCardView, RefView, ReflogView, SessionPageView,
-    SessionSummaryView, TimeView, archive_checksum_preview, archive_state_label,
-    archive_state_tone, project_state_label, project_state_tone, session_state_label,
-    session_state_tone,
+    ArchiveView, CandidatesPageView, HttpFailure, ProjectCardView, RefView, ReflogView,
+    SessionPageView, SessionSummaryView, archive_checksum_preview, archive_state_label,
+    archive_state_tone, project_state_label, project_state_tone,
 };
 
 pub(crate) const MAX_DECISION_JSON_BYTES: usize = 8 * 1024;
@@ -241,7 +246,7 @@ pub(crate) async fn api_begin_derived_creator_session(
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReuseRequest {
+pub(crate) struct ReuseRequest {
     confirmation_id: String,
     session: String,
     creator_name: String,
@@ -269,7 +274,7 @@ pub(crate) async fn api_creator_reuse(
             ));
         }
     };
-    let request = match serde_json::from_slice::<ReuseRequest>(&body) {
+    let request = match parse_json_object::<ReuseRequest>(&body) {
         Ok(value) => value,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -326,7 +331,7 @@ pub(crate) async fn api_decide_creator_session(
             ));
         }
     };
-    let decision = match serde_json::from_slice::<CreatorDecisionRequest>(&body) {
+    let decision = match parse_json_object::<CreatorDecisionRequest>(&body) {
         Ok(decision) => decision,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -378,7 +383,7 @@ pub(crate) async fn api_start_fsck(
             ));
         }
     };
-    let confirmation = match serde_json::from_slice::<ProjectConfirmation>(&body) {
+    let confirmation = match parse_json_object::<ProjectConfirmation>(&body) {
         Ok(confirmation) => confirmation,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -483,7 +488,7 @@ pub(crate) async fn api_start_archive_export(
             ));
         }
     };
-    let export = match serde_json::from_slice::<ArchiveExportRequest>(&body) {
+    let export = match parse_json_object::<ArchiveExportRequest>(&body) {
         Ok(export) => export,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -592,7 +597,7 @@ pub(crate) async fn api_start_archive_restore(
             ));
         }
     };
-    let restore = match serde_json::from_slice::<ArchiveRestoreRequest>(&body) {
+    let restore = match parse_json_object::<ArchiveRestoreRequest>(&body) {
         Ok(restore) => restore,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -736,6 +741,15 @@ fn is_exact_json_content_type(headers: &HeaderMap) -> bool {
     single_content_type(headers)
         .and_then(|value| value.parse::<mime::Mime>().ok())
         .is_some_and(|media_type| media_type == mime::APPLICATION_JSON)
+}
+
+pub(crate) fn parse_json_object<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<T> {
+    // Derived structs can also deserialize arrays positionally. Check the
+    // opening byte, then deserialize the original bytes to keep field checks.
+    if !body.trim_ascii_start().starts_with(b"{") {
+        return Err(serde::de::Error::custom("expected a JSON object"));
+    }
+    serde_json::from_slice(body)
 }
 
 pub(crate) fn has_exact_part_content_type(headers: &HeaderMap, expected: &mime::Mime) -> bool {
@@ -949,7 +963,7 @@ pub(crate) async fn api_begin_staged_import_inbox(
             ));
         }
     };
-    let request = match serde_json::from_slice::<BeginStagedImportInboxRequest>(&body) {
+    let request = match parse_json_object::<BeginStagedImportInboxRequest>(&body) {
         Ok(request) => request,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -1243,36 +1257,7 @@ async fn project_tab_page(
         .sessions
         .sessions
         .into_iter()
-        .map(|session| SessionSummaryView {
-            creator_name: session
-                .creator_name
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            session: session.session,
-            state_code: match session.state {
-                CreatorSessionState::PendingReview => "pending",
-                CreatorSessionState::Complete => "complete",
-                CreatorSessionState::Incomplete => "incomplete",
-            },
-            state_label: session_state_label(m, session.state),
-            tone: session_state_tone(session.state),
-            proposal_head: short_oid(session.proposal_head.as_deref()),
-            decision_head: short_oid(session.decision_head.as_deref()),
-            subject_label: session
-                .subject_label
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            disposition: session
-                .disposition
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            recorded_at: session.recorded_at.as_deref().map_or_else(
-                || TimeView::text(m.project.unavailable_value),
-                TimeView::from_recorded,
-            ),
-            recorded_time_basis: session
-                .recorded_time_basis
-                .as_deref()
-                .map_or_else(|| "—".into(), |basis| m.summary_basis_label(basis)),
-            source_session: session.source_session.unwrap_or_else(|| "—".into()),
-        })
+        .map(|session| SessionSummaryView::new(m, session))
         .collect::<Vec<_>>();
     let fsck_supported = dashboard.status.project.capabilities.fsck;
     let archive_export_supported = dashboard.status.project.capabilities.archive_export;
@@ -1299,6 +1284,48 @@ async fn project_tab_page(
         .last_fsck
         .as_ref()
         .map_or(0, |result| result.issue_count);
+    // Suggested starting names are computed only for the tab that shows the
+    // form, one per UTC date around today (see `default_names`). The write
+    // paths still check every name.
+    let now = SystemTime::now();
+    let (session_names, listed_sessions) = if tab == "import" {
+        // Every creator Ref in the dashboard snapshot, plus the listed
+        // sessions, so no extra repository read is made.
+        let used = refs
+            .iter()
+            .filter_map(|reference| creator_session_for_ref(&reference.name))
+            .chain(sessions.iter().map(|session| session.session.as_str()))
+            .collect::<BTreeSet<_>>();
+        let names = DatedSuggestions::around(now, |date| {
+            Ok::<_, Infallible>(suggest_session_name(date, &used))
+        })
+        .unwrap_or_else(|never| match never {});
+        // Only the bounded list's names go to the browser for its
+        // already-used notice; the suggestion above checks every Ref.
+        let listed = sessions
+            .iter()
+            .map(|session| session.session.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (names, listed)
+    } else {
+        (DatedSuggestions::default(), String::new())
+    };
+    let archive_names = if tab == "maintenance" && archive_export_supported {
+        let project_key = key.clone();
+        // Archives are server-wide, so the probe has no project gate key.
+        run_blocking(state.clone(), None, move |service| {
+            DatedSuggestions::around(now, |date| {
+                suggest_archive_name(&project_key, date, |name| {
+                    service.archive_name_available(name)
+                })
+            })
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        DatedSuggestions::default()
+    };
     let project_label = dashboard.status.project.display_label;
     let watermark = dashboard.status.snapshot.watermark;
     render_template(
@@ -1328,6 +1355,11 @@ async fn project_tab_page(
             refs: &refs,
             reflog: &reflog,
             sessions: &sessions,
+            session_default: &session_names.value,
+            session_defaults_by_date: &session_names.by_date_json(),
+            listed_sessions: &listed_sessions,
+            archive_default: &archive_names.value,
+            archive_defaults_by_date: &archive_names.by_date_json(),
         },
     )
 }
@@ -1340,16 +1372,6 @@ struct Dashboard {
     /// Ready import-inbox candidates; zero when no inbox is configured or the
     /// listing is unavailable, which never fails the page.
     inbox_ready: usize,
-}
-
-fn short_oid(value: Option<&str>) -> String {
-    value.map_or_else(
-        || "—".into(),
-        |oid| match oid.get(..16) {
-            Some(prefix) if prefix.len() < oid.len() => format!("{prefix}…"),
-            _ => oid.to_owned(),
-        },
-    )
 }
 
 async fn run_dashboard(state: AppState, project_key: String) -> Result<Dashboard, DashboardError> {
@@ -1422,14 +1444,26 @@ pub(crate) async fn session_page(
     let project_key_for_read = project_key.clone();
     let session_for_read = session.clone();
     let gate_key = project_key.clone();
-    let (project_label, detail, diagnostic, derived_sessions) =
+    let (project_label, detail, diagnostic, recorded, derived_sessions, candidate_count) =
         match run_blocking(state.clone(), Some(gate_key), move |service| {
             let project = service.project_status(&project_key_for_read)?.project;
-            let (detail, diagnostic) = service
+            let (detail, diagnostic, recorded) = service
                 .get_creator_session_with_diagnostic(&project.project_key, &session_for_read)?;
             let derived_sessions =
                 service.creator_session_derivations(&project.project_key, &session_for_read)?;
-            Ok((project.display_label, detail, diagnostic, derived_sessions))
+            // The comparison link is an optional unverified hint: a failed
+            // grouping read hides the link instead of failing the verified page.
+            let candidate_count = service
+                .creator_session_candidate_count(&project.project_key, &session_for_read)
+                .unwrap_or(0);
+            Ok((
+                project.display_label,
+                detail,
+                diagnostic,
+                recorded,
+                derived_sessions,
+                candidate_count,
+            ))
         })
         .await
         {
@@ -1446,59 +1480,79 @@ pub(crate) async fn session_page(
             }
         };
 
-    let view = SessionPageView::new(m, &project_key, &session, detail, diagnostic);
+    let view = SessionPageView::new(m, &project_key, &session, detail, diagnostic, recorded);
+    let candidates_link = if candidate_count > 1 {
+        m.candidates_link(candidate_count, MAX_CREATOR_CANDIDATES)
+    } else {
+        String::new()
+    };
+    let candidates_hint = m.candidates_hint(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES);
     render_template(
         &state,
         m,
         SessionTemplate {
+            candidates_link: &candidates_link,
+            candidates_hint: &candidates_hint,
+            ..SessionTemplate::from_view(
+                m,
+                state.security.token(),
+                &project_key,
+                &project_label,
+                &session,
+                &view,
+                &derived_sessions,
+            )
+        },
+    )
+}
+
+/// Show the AI outputs of sessions that record the same Original and Current
+/// as `session`. The grouping is unverified and read-only; every image comes
+/// from its own session's verified image route, loaded lazily by the browser.
+pub(crate) async fn candidates_page(
+    State(state): State<AppState>,
+    locale: Locale,
+    Path((project_key, session)): Path<(String, String)>,
+) -> Response {
+    let m = locale.messages();
+    let project_key_for_read = project_key.clone();
+    let session_for_read = session.clone();
+    let (project_label, group) =
+        match run_blocking(state.clone(), Some(project_key.clone()), move |service| {
+            // The grouping validates the session name before any read. The
+            // label comes from the startup catalog, not a project-wide scan.
+            let group =
+                service.creator_session_candidates(&project_key_for_read, &session_for_read)?;
+            let project = service.project(&project_key_for_read)?;
+            Ok((project.display_label, group))
+        })
+        .await
+        {
+            Ok(value) => value,
+            Err(BlockingError::Service(error)) => {
+                return page_failure(&state, m, HttpFailure::service(&state, error));
+            }
+            Err(BlockingError::Task) => {
+                return page_failure(
+                    &state,
+                    m,
+                    HttpFailure::internal(&state, "The candidate comparison could not be built."),
+                );
+            }
+        };
+
+    let view = CandidatesPageView::new(m, &project_key, &session, group);
+    render_template(
+        &state,
+        m,
+        CandidatesTemplate {
             m,
-            page_title: &session,
+            page_title: m.candidates.page_title,
             token: state.security.token(),
             project_key: &project_key,
             project_label: &project_label,
             session: &session,
-            complete: view.complete,
-            pending: view.pending,
-            show_evidence: view.show_evidence,
-            state_label: &view.state_label,
-            state_tone: &view.state_tone,
-            state_description: &view.state_description,
-            ai_output_source: &view.ai_output_source,
-            review_id: &view.review_id,
-            decision_url: &view.decision_url,
-            disposition: &view.disposition,
-            decision_outcome: &view.decision_outcome,
-            rationale: &view.rationale,
-            subject_label: &view.subject_label,
-            creator_name: &view.creator_name,
-            decision_recorded_at: &view.decision_recorded_at,
-            generation_note: &view.generation_note,
-            source: view.source.as_ref(),
-            reuse_source: view.reuse_source.as_ref(),
-            reuse_available: view.reuse_available,
-            reuse_reference: view.reuse_reference.as_ref(),
-            annotations: &view.annotations,
-            annotations_json: &view.annotations_json,
-            annotations_unavailable: view.annotations_unavailable,
-            selected: &view.selected,
-            fsck_objects: view.fsck_objects,
-            images: &view.images,
-            has_comparison: view.has_comparison,
-            comparison_outcome: &view.comparison_outcome,
-            comparison_warning: &view.comparison_warning,
-            comparison_status: &view.comparison_status,
-            comparison_comparability: &view.comparison_comparability,
-            comparison_adapter: &view.comparison_adapter,
-            comparison_replay: &view.comparison_replay,
-            timeline: &view.timeline,
-            diagnostic: &view.diagnostic,
-            diagnostic_proposal_ref: &view.diagnostic_proposal_ref,
-            diagnostic_proposal_head: &view.diagnostic_proposal_head,
-            diagnostic_decision_ref: &view.diagnostic_decision_ref,
-            diagnostic_decision_head: &view.diagnostic_decision_head,
-            report_proposal_head: &view.report_proposal_head,
-            report_decision_head: &view.report_decision_head,
-            derived_sessions: &derived_sessions,
+            view: &view,
         },
     )
 }
@@ -1789,17 +1843,16 @@ pub(crate) async fn api_presentation_sidecar(
             ));
         }
     };
-    let input =
-        match serde_json::from_slice::<synapse_local_service::PresentationSidecarRequest>(&body) {
-            Ok(input) => input,
-            Err(_) => {
-                return failure_response(HttpFailure::request(
-                    &state,
-                    "local_request_denied",
-                    "The presentation JSON is invalid or contains an unknown or duplicate field.",
-                ));
-            }
-        };
+    let input = match parse_json_object::<PresentationSidecarRequest>(&body) {
+        Ok(input) => input,
+        Err(_) => {
+            return failure_response(HttpFailure::request(
+                &state,
+                "local_request_denied",
+                "The presentation JSON is invalid or contains an unknown or duplicate field.",
+            ));
+        }
+    };
     let key = project_key.clone();
     api_blocking(state.clone(), key, move |service| {
         service.prepare_presentation_sidecar(&project_key, input)

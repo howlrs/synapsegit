@@ -165,6 +165,7 @@ const {
   LOCAL_MESSAGES,
   LOCAL_MESSAGE_ENTRY_COUNT,
   SUPPORTED_LOCALES,
+  applyDeviceDateDefaults,
   enhanceApiForms,
   formRequest,
   operationSuccessMessage,
@@ -599,4 +600,100 @@ for (const initial of [
   assert.equal(locationReloads, 0);
 }
 
-console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore");
+// Only a pre-queue 409 archive_invalid problem means the name is taken.
+// Other pre-queue refusals, and the same code from a queued job, keep their
+// own messages.
+const problemResponse = (status, code, detail) =>
+  new Response(JSON.stringify({
+    type: `urn:synapsegit:error:${code}`,
+    title: "Problem",
+    status,
+    code,
+    detail,
+    request_id: "request",
+    retryable: false,
+  }), { status, headers: { "Content-Type": "application/problem+json" } });
+confirmResult = true;
+for (const [responses, expectedStatus] of [
+  [
+    [problemResponse(409, "archive_invalid", "The requested archive name already exists.")],
+    /^An archive with this name already exists\. Use a new name\.$/u,
+  ],
+  [
+    [problemResponse(400, "local_request_denied", "The project confirmation did not exactly match the requested project.")],
+    /^The local safety checks rejected the request\./u,
+  ],
+  [
+    [problemResponse(500, "archive_invalid", "Unexpected archive state.")],
+    /^The archive could not be verified\./u,
+  ],
+  [
+    [
+      jsonResponse({ state: "queued", operation_id: operationId, poll_path: `/api/v1/operations/${operationId}` }),
+      jsonResponse({ operation_id: operationId, state: "failed", error: { code: "archive_invalid", detail: "closure invalid" } }),
+    ],
+    /^The archive could not be verified\./u,
+  ],
+]) {
+  const exportForm = new FakeForm({
+    action: `${ORIGIN}/api/v1/projects/demo/archive-exports`,
+    fields,
+    dataset: { synapseApiForm: "json", confirmMaintenance: "archive-export" },
+  });
+  window.fetch = async () => responses.shift();
+  await submitEnhancedForm({ currentTarget: exportForm, submitter: new FakeButton(exportForm), preventDefault() {} });
+  assert.match(exportForm.status.textContent, expectedStatus);
+  assert.equal(exportForm.status.dataset.tone, "error");
+}
+
+// The device's date picks among the server's dated suggestions, clears the
+// field for a date whose names are all taken, and never replaces a value that
+// differs from the server-rendered one.
+const suggestedByDate = {
+  "2026-12-11": "session-2026-12-11-1",
+  "2026-12-12": "session-2026-12-12-2",
+  "2026-12-13": null,
+};
+const datedField = (value = suggestedByDate["2026-12-12"]) => {
+  const input = new HTMLInputElement();
+  const hint = new HTMLElement();
+  input.value = value;
+  input.defaultValue = suggestedByDate["2026-12-12"];
+  input.dataset.defaultsByDate = JSON.stringify(suggestedByDate);
+  input.dataset.defaultHint = "default-hint";
+  input.setAttribute("aria-describedby", "field-hint default-hint exists-notice");
+  const root = { querySelectorAll: () => [input], getElementById: (id) => (id === "default-hint" ? hint : null) };
+  return { input, hint, root };
+};
+const behind = datedField();
+applyDeviceDateDefaults(behind.root, "2026-12-11");
+assert.equal(behind.input.value, "session-2026-12-11-1");
+assert.equal(behind.input.defaultValue, "session-2026-12-11-1");
+assert.equal(behind.hint.hidden, false);
+assert.equal(behind.input.getAttribute("aria-describedby"), "field-hint default-hint exists-notice");
+const exhausted = datedField();
+applyDeviceDateDefaults(exhausted.root, "2026-12-13");
+assert.equal(exhausted.input.value, "");
+assert.equal(exhausted.input.defaultValue, "");
+assert.equal(exhausted.hint.hidden, true);
+assert.equal(exhausted.input.getAttribute("aria-describedby"), "field-hint exists-notice");
+const typed = datedField("my-own-name");
+applyDeviceDateDefaults(typed.root, "2026-12-13");
+assert.equal(typed.input.value, "my-own-name");
+assert.equal(typed.hint.hidden, false);
+const outside = datedField();
+applyDeviceDateDefaults(outside.root, "2026-12-20");
+assert.equal(outside.input.value, "session-2026-12-12-2");
+assert.equal(outside.hint.hidden, false);
+// Today's UTC date was exhausted, so the server rendered no value and a
+// hidden hint; the device's date still has a suggestion.
+const revealed = datedField("");
+revealed.input.defaultValue = "";
+revealed.hint.hidden = true;
+revealed.input.setAttribute("aria-describedby", "field-hint exists-notice");
+applyDeviceDateDefaults(revealed.root, "2026-12-11");
+assert.equal(revealed.input.value, "session-2026-12-11-1");
+assert.equal(revealed.hint.hidden, false);
+assert.equal(revealed.input.getAttribute("aria-describedby"), "field-hint default-hint exists-notice");
+
+console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore default_names");

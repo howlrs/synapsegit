@@ -1,5 +1,7 @@
 # SynapseGit
 
+<img src="./docs/assets/brand/synapsegit-icon.svg" alt="SynapseGit icon" width="72" height="72" align="right">
+
 [English](./README.md) | [日本語](./README.ja.md)
 
 [![CI](https://github.com/howlrs/synapsegit/actions/workflows/ci.yml/badge.svg)](https://github.com/howlrs/synapsegit/actions/workflows/ci.yml)
@@ -69,7 +71,7 @@ In [Painting over *The Starry Night*](./docs/examples/starry-night/README.md), t
 | I want to… | Guide |
 |---|---|
 | Have my agent prepare candidates and read back past decisions | [AI agent guide](./docs/ai_agent_guide.md) |
-| Save a prompt, pin a detail in an image, or try another candidate with the same references | [Creator workflow](./docs/creator_workflow.en.md) |
+| Save a prompt, pin a detail in an image, try another candidate with the same references, or compare candidates side by side | [Creator workflow](./docs/creator_workflow.en.md) |
 | Write a public account of a decision and make a read-only copy to share | [Public-text workflow](./docs/presentation_sidecar.en.md) |
 | Back up and restore a project | [Local application runbook (Japanese)](./deploy/local/README.md) · [CLI reference (Japanese)](./docs/cli_reference.md) |
 | Explore the protocol or embed the libraries | [Core Protocol](./spec/core/v0.1/README.md) · [Implementation boundaries](./docs/implementation_boundaries.en.md) · [Documentation index](./docs/README.md#english-reader-path) |

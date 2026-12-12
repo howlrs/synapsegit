@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block content %}
+<nav class="breadcrumbs candidate-breadcrumbs" aria-label="{{ m.common.breadcrumb }}"><ol><li><a href="/">{{ m.common.nav_projects }}</a></li><li><a href="/projects/{{ project_key }}">{{ project_label }}</a></li><li><a href="/projects/{{ project_key }}/creator-sessions/{{ session }}">{{ session }}</a></li><li aria-current="page">{{ m.candidates.page_title }}</li></ol></nav>
+<header class="page-header candidate-header"><div class="page-header__intro"><h1>{{ m.candidates.page_title }}</h1><p>{{ m.candidates.intro }}</p></div></header>
+<div class="candidate-notes">
+  <p class="field__hint" data-candidates-unverified>{{ m.candidates.unverified }}</p>
+  <p class="field__hint">{{ m.candidates.decide_each }}</p>
+</div>
+
+{% if !view.references_available %}
+<p class="notice candidate-notice" data-tone="warning" data-candidate-references-unavailable><a href="/projects/{{ project_key }}/creator-sessions/{{ session }}">{{ session }}</a>: {{ m.candidates.references_unavailable }}</p>
+{% else %}
+<noscript><p class="field__hint">{{ m.candidates.noscript }}</p></noscript>
+
+<section aria-labelledby="candidates-heading" data-candidate-list>
+  <div class="section-heading"><h2 id="candidates-heading">{{ m.candidates.candidates_heading }}</h2><span class="badge" data-candidate-count>{{ m.candidates_badge(view.candidates.len()) }}</span></div>
+  <p class="field__hint" data-candidate-limits>{{ m.candidates.candidates_help }} {{ view.limits }}</p>
+  {% if !view.shown_note.is_empty() %}<p class="field__hint" data-candidate-shown>{{ view.shown_note }}</p>{% endif %}
+  {% if !view.comparison_note.is_empty() %}<p class="field__hint" data-candidate-comparison-limited>{{ view.comparison_note }}</p>{% endif %}
+  {% if view.candidates.len() == 1 %}<p class="notice" data-candidate-none>{{ m.candidates.none_found }}</p>{% endif %}
+  <div id="candidate-image-failures" class="visually-hidden" role="status" aria-atomic="false" aria-relevant="additions" data-synapse-image-failures></div>
+  <div class="media-grid candidate-grid">
+    {% for image in view.references %}
+    <figure class="media-card candidate-card" data-reference="{{ image.label }}" aria-labelledby="reference-{{ loop.index }}-heading">
+      <div class="media-card__preview"><img data-synapse-image data-synapse-image-lazy data-failure-announcer="candidate-image-failures" data-label="{{ image.label }}" data-url="{{ image.url }}" alt="{{ image.alt }}"></div>
+      <figcaption>
+        <p class="eyebrow">{{ m.candidates.reference_eyebrow }}</p>
+        <h3 id="reference-{{ loop.index }}-heading">{{ image.label }}</h3>
+        <p data-synapse-image-status class="muted">{{ m.common.waiting_to_load }}</p>
+        <a class="button button--secondary" data-synapse-image-download download="{{ image.download_name }}" hidden>{{ m.common.download_verified }}</a>
+      </figcaption>
+    </figure>
+    {% endfor %}
+    {% for candidate in view.candidates %}
+    <figure class="media-card candidate-card" data-candidate="{{ candidate.summary.session }}" aria-labelledby="candidate-{{ loop.index }}-heading">
+      <div class="media-card__preview"><img data-synapse-image data-synapse-image-lazy data-failure-announcer="candidate-image-failures" data-label="{{ candidate.summary.session }}" data-url="{{ candidate.image_url }}" alt="{{ candidate.image_alt }}"></div>
+      <figcaption>
+        <p class="eyebrow">{{ m.role_label("ai-output") }}{% if candidate.opened %} · {{ m.candidates.opened_session }}{% endif %}</p>
+        <h3 id="candidate-{{ loop.index }}-heading"><a href="/projects/{{ project_key }}/creator-sessions/{{ candidate.summary.session }}">{{ candidate.summary.session }}</a></h3>
+        <p class="muted" data-candidate-subject>{{ candidate.summary.subject_label }}</p>
+        <p data-candidate-state><span class="status-badge" data-tone="{{ candidate.summary.tone }}">{{ candidate.summary.state_label }}</span>{% if !candidate.decision_text.is_empty() %} {{ candidate.decision_text }}{% endif %}</p>
+        {% if candidate.show_time %}<p data-candidate-time>{% if candidate.summary.recorded_at.datetime.is_empty() %}{{ candidate.summary.recorded_at.text }}{% else %}<time datetime="{{ candidate.summary.recorded_at.datetime }}" title="{{ candidate.summary.recorded_at.exact }}" data-local-time>{{ candidate.summary.recorded_at.text }}</time>{% endif %}<br><span class="muted">{{ candidate.summary.recorded_time_basis }}</span></p>{% endif %}
+        <p data-synapse-image-status class="muted">{{ m.common.waiting_to_load }}</p>
+        <a class="button button--secondary" data-synapse-image-download download="{{ candidate.summary.session }}-ai-output.bin" hidden>{{ m.common.download_verified }}</a>
+      </figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% if !view.other_matches.is_empty() %}<p class="candidate-others" data-candidate-others>{{ m.candidates_others_label(view.other_matches.len()) }} {% for other in view.other_matches %}<a href="/projects/{{ project_key }}/creator-sessions/{{ other }}">{{ other }}</a>{% if !loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
