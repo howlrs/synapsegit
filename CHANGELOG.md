@@ -9,7 +9,10 @@ milestone.
 
 ### Changed
 
-- Updated `toml` 1.1.8 → 1.2.0 and regenerated `THIRD_PARTY_NOTICES.md`.
+- Updated `jsonschema` 0.60.2 → 0.63.2, `toml` 1.1.8 → 1.2.3, `mime` 0.3.17 →
+  0.3.18, and compatible transitive crates, and regenerated
+  `THIRD_PARTY_NOTICES.md`. `rusqlite` stays at 0.39.0 because 0.41 through
+  0.43 need Rust 1.89 and the workspace remains on 1.88.
 
 ## [1.5.0] - 2026-11-07
 
