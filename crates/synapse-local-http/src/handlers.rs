@@ -14,10 +14,10 @@ use std::time::SystemTime;
 use synapse_local_service::{
     ArchiveExportRequest, ArchiveRestoreRequest, ArchiveResultKind,
     BeginReuseCreatorSessionRequest, BeginStagedImportInboxRequest, CreatorDecisionRequest,
-    CreatorDecisionResponse, CreatorImage, CreatorSessionState, HealthResponse, ImageRole,
-    LocalService, OperationKind, OperationResult, OperationState, PresentationSidecarRequest,
-    Problem as ServiceProblem, ProjectConfirmation, ReflogQuery, ServiceError,
-    creator_session_for_ref,
+    CreatorDecisionResponse, CreatorImage, HealthResponse, ImageRole, LocalService,
+    MAX_CREATOR_CANDIDATES, MAX_CREATOR_SESSION_SUMMARIES, OperationKind, OperationResult,
+    OperationState, PresentationSidecarRequest, Problem as ServiceProblem, ProjectConfirmation,
+    ReflogQuery, ServiceError, creator_session_for_ref,
 };
 
 use crate::default_names::{DatedSuggestions, suggest_archive_name, suggest_session_name};
@@ -26,13 +26,13 @@ use crate::problem::problem_response;
 use crate::staging::{StagedCreatorUpload, StagedDerivedUpload};
 use crate::state::{AppState, BlockingError, OperationRegistryError};
 use crate::templates::{
-    DeriveTemplate, ErrorTemplate, IndexTemplate, ProjectTemplate, ReuseTemplate, SessionTemplate,
+    CandidatesTemplate, DeriveTemplate, ErrorTemplate, IndexTemplate, ProjectTemplate,
+    ReuseTemplate, SessionTemplate,
 };
 use crate::views::{
-    ArchiveView, HttpFailure, ProjectCardView, RefView, ReflogView, SessionPageView,
-    SessionSummaryView, TimeView, archive_checksum_preview, archive_state_label,
-    archive_state_tone, project_state_label, project_state_tone, session_state_label,
-    session_state_tone,
+    ArchiveView, CandidatesPageView, HttpFailure, ProjectCardView, RefView, ReflogView,
+    SessionPageView, SessionSummaryView, archive_checksum_preview, archive_state_label,
+    archive_state_tone, project_state_label, project_state_tone,
 };
 
 pub(crate) const MAX_DECISION_JSON_BYTES: usize = 8 * 1024;
@@ -1257,36 +1257,7 @@ async fn project_tab_page(
         .sessions
         .sessions
         .into_iter()
-        .map(|session| SessionSummaryView {
-            creator_name: session
-                .creator_name
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            session: session.session,
-            state_code: match session.state {
-                CreatorSessionState::PendingReview => "pending",
-                CreatorSessionState::Complete => "complete",
-                CreatorSessionState::Incomplete => "incomplete",
-            },
-            state_label: session_state_label(m, session.state),
-            tone: session_state_tone(session.state),
-            proposal_head: short_oid(session.proposal_head.as_deref()),
-            decision_head: short_oid(session.decision_head.as_deref()),
-            subject_label: session
-                .subject_label
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            disposition: session
-                .disposition
-                .unwrap_or_else(|| m.project.unavailable_value.into()),
-            recorded_at: session.recorded_at.as_deref().map_or_else(
-                || TimeView::text(m.project.unavailable_value),
-                TimeView::from_recorded,
-            ),
-            recorded_time_basis: session
-                .recorded_time_basis
-                .as_deref()
-                .map_or_else(|| "—".into(), |basis| m.summary_basis_label(basis)),
-            source_session: session.source_session.unwrap_or_else(|| "—".into()),
-        })
+        .map(|session| SessionSummaryView::new(m, session))
         .collect::<Vec<_>>();
     let fsck_supported = dashboard.status.project.capabilities.fsck;
     let archive_export_supported = dashboard.status.project.capabilities.archive_export;
@@ -1403,16 +1374,6 @@ struct Dashboard {
     inbox_ready: usize,
 }
 
-fn short_oid(value: Option<&str>) -> String {
-    value.map_or_else(
-        || "—".into(),
-        |oid| match oid.get(..16) {
-            Some(prefix) if prefix.len() < oid.len() => format!("{prefix}…"),
-            _ => oid.to_owned(),
-        },
-    )
-}
-
 async fn run_dashboard(state: AppState, project_key: String) -> Result<Dashboard, DashboardError> {
     let gate_key = project_key.clone();
     run_blocking(state, Some(gate_key), move |service| {
@@ -1483,19 +1444,25 @@ pub(crate) async fn session_page(
     let project_key_for_read = project_key.clone();
     let session_for_read = session.clone();
     let gate_key = project_key.clone();
-    let (project_label, detail, diagnostic, recorded, derived_sessions) =
+    let (project_label, detail, diagnostic, recorded, derived_sessions, candidate_count) =
         match run_blocking(state.clone(), Some(gate_key), move |service| {
             let project = service.project_status(&project_key_for_read)?.project;
             let (detail, diagnostic, recorded) = service
                 .get_creator_session_with_diagnostic(&project.project_key, &session_for_read)?;
             let derived_sessions =
                 service.creator_session_derivations(&project.project_key, &session_for_read)?;
+            // The comparison link is an optional unverified hint: a failed
+            // grouping read hides the link instead of failing the verified page.
+            let candidate_count = service
+                .creator_session_candidate_count(&project.project_key, &session_for_read)
+                .unwrap_or(0);
             Ok((
                 project.display_label,
                 detail,
                 diagnostic,
                 recorded,
                 derived_sessions,
+                candidate_count,
             ))
         })
         .await
@@ -1514,18 +1481,79 @@ pub(crate) async fn session_page(
         };
 
     let view = SessionPageView::new(m, &project_key, &session, detail, diagnostic, recorded);
+    let candidates_link = if candidate_count > 1 {
+        m.candidates_link(candidate_count, MAX_CREATOR_CANDIDATES)
+    } else {
+        String::new()
+    };
+    let candidates_hint = m.candidates_hint(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES);
     render_template(
         &state,
         m,
-        SessionTemplate::from_view(
+        SessionTemplate {
+            candidates_link: &candidates_link,
+            candidates_hint: &candidates_hint,
+            ..SessionTemplate::from_view(
+                m,
+                state.security.token(),
+                &project_key,
+                &project_label,
+                &session,
+                &view,
+                &derived_sessions,
+            )
+        },
+    )
+}
+
+/// Show the AI outputs of sessions that record the same Original and Current
+/// as `session`. The grouping is unverified and read-only; every image comes
+/// from its own session's verified image route, loaded lazily by the browser.
+pub(crate) async fn candidates_page(
+    State(state): State<AppState>,
+    locale: Locale,
+    Path((project_key, session)): Path<(String, String)>,
+) -> Response {
+    let m = locale.messages();
+    let project_key_for_read = project_key.clone();
+    let session_for_read = session.clone();
+    let (project_label, group) =
+        match run_blocking(state.clone(), Some(project_key.clone()), move |service| {
+            // The grouping validates the session name before any read. The
+            // label comes from the startup catalog, not a project-wide scan.
+            let group =
+                service.creator_session_candidates(&project_key_for_read, &session_for_read)?;
+            let project = service.project(&project_key_for_read)?;
+            Ok((project.display_label, group))
+        })
+        .await
+        {
+            Ok(value) => value,
+            Err(BlockingError::Service(error)) => {
+                return page_failure(&state, m, HttpFailure::service(&state, error));
+            }
+            Err(BlockingError::Task) => {
+                return page_failure(
+                    &state,
+                    m,
+                    HttpFailure::internal(&state, "The candidate comparison could not be built."),
+                );
+            }
+        };
+
+    let view = CandidatesPageView::new(m, &project_key, &session, group);
+    render_template(
+        &state,
+        m,
+        CandidatesTemplate {
             m,
-            state.security.token(),
-            &project_key,
-            &project_label,
-            &session,
-            &view,
-            &derived_sessions,
-        ),
+            page_title: m.candidates.page_title,
+            token: state.security.token(),
+            project_key: &project_key,
+            project_label: &project_label,
+            session: &session,
+            view: &view,
+        },
     )
 }
 

@@ -30,6 +30,8 @@ synapse-local-service = { path = "../synapse-local-service" }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 
 [dev-dependencies]
+# Tests publish Ref pairs directly to build projects with more than 200
+# sessions; both crates are already in this crate's dependency graph.
 synapse-core = { path = "../synapse-core" }
 synapse-creator = { path = "../synapse-creator" }
 synapse-sqlite = { path = "../synapse-sqlite" }

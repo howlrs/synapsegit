@@ -638,6 +638,23 @@ message_section! {
 }
 
 message_section! {
+    /// Side-by-side display of sessions that record the same references.
+    Candidates {
+        page_title: "候補を並べて比較", "Compare candidates";
+        intro: "同じOriginalとCurrentを記録したセッションのAI outputを、その共通の参照画像と並べて表示します。表示だけの画面で、記録は変更しません。", "Shows the AI outputs of sessions that record the same Original and Current, next to those shared reference images. This page only displays them and changes no records.";
+        unverified: "どのセッションを並べるかは、セッション一覧と同じ概要から、記録されたOriginalとCurrentの識別子が同じものを選んでいます。この選び方は検証していません。画像は、それぞれのセッションの記録を確認してから読み込みます。", "Which sessions appear together is chosen from the same overview as the session list, by matching the Original and Current identifiers they record. That choice is not verified. Each image is loaded after its own session's record is checked.";
+        decide_each: "採用・不採用・保留は、各セッションの画面で1件ずつ記録します。この画面は候補を自動で選ばず、記録を変更せず、位置合わせや差分解析も行いません。", "Record Adopt, Reject, or Defer on each session's own page, one at a time. This page does not pick a candidate, changes no records, and performs no registration or difference analysis.";
+        references_unavailable: "このセッションのOriginalとCurrentを概要から読み取れないため、候補をまとめられませんでした。セッションを開いて詳細を確認してください。", "The Original and Current of this session could not be read from the overview, so no candidates were grouped. Open the session to check its details.";
+        candidates_heading: "参照画像と候補", "References and candidates";
+        candidates_help: "画像は表示位置に近づいたときに読み込みます。開いたセッションの候補を先頭に、レビュー待ち、履歴の更新が新しい順に並べます。", "Images load as they come into view. The opened session's candidate comes first, then sessions awaiting review, then the most recently updated.";
+        reference_eyebrow: "共通の参照画像", "Shared reference";
+        opened_session: "開いたセッション", "Opened session";
+        none_found: "同じOriginalとCurrentを記録した他のセッションは見つかりませんでした。", "No other session with the same Original and Current was found.";
+        noscript: "画像の表示にはJavaScriptが必要です。セッション名から各セッションを開けます。", "Showing the images requires JavaScript. You can still open each session from its name.";
+    }
+}
+
+message_section! {
     /// Author-supplied public presentation sidecar form.
     Presentation {
         page_title: "公開用の制作ノート", "Public production notes";
@@ -737,6 +754,7 @@ pub(crate) struct Messages {
     pub(crate) session: Session,
     pub(crate) derive: Derive,
     pub(crate) reuse: Reuse,
+    pub(crate) candidates: Candidates,
     pub(crate) presentation: Presentation,
     pub(crate) error: ErrorPage,
     pub(crate) values: Values,
@@ -752,6 +770,7 @@ static JA: Messages = Messages {
     session: Session::JA,
     derive: Derive::JA,
     reuse: Reuse::JA,
+    candidates: Candidates::JA,
     presentation: Presentation::JA,
     error: ErrorPage::JA,
     values: Values::JA,
@@ -767,6 +786,7 @@ static EN: Messages = Messages {
     session: Session::EN,
     derive: Derive::EN,
     reuse: Reuse::EN,
+    candidates: Candidates::EN,
     presentation: Presentation::EN,
     error: ErrorPage::EN,
     values: Values::EN,
@@ -856,6 +876,111 @@ impl Messages {
         match self.locale {
             Locale::Ja => format!("記録済み{role}"),
             Locale::En => format!("Recorded {role}"),
+        }
+    }
+
+    /// The session-page link to the candidate comparison. When more sessions
+    /// match than the page shows, the link says how many it shows.
+    pub(crate) fn candidates_link(&self, matched: usize, shown_max: usize) -> String {
+        match (self.locale, matched > shown_max) {
+            (Locale::Ja, false) => format!("同じOriginal／Currentの候補{matched}件を並べて比較"),
+            (Locale::Ja, true) => format!(
+                "同じOriginal／Currentの候補を並べて比較（{matched}件中{shown_max}件を表示）"
+            ),
+            (Locale::En, false) => {
+                format!("Compare {matched} candidates with the same Original and Current")
+            }
+            (Locale::En, true) => format!(
+                "Compare candidates with the same Original and Current ({shown_max} of {matched} shown)"
+            ),
+        }
+    }
+
+    /// How the session-page count was obtained and what the comparison shows.
+    pub(crate) fn candidates_hint(&self, compared_max: usize, shown_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "件数は未検証の概要から数えています。このセッションと比べるのはセッション一覧の最大{compared_max}件で、比較画面の表示は最大{shown_max}件です。比較画面から各セッションを開くと、保存された履歴から詳細を確認します。"
+            ),
+            Locale::En => format!(
+                "The count comes from the unverified overview: this session is compared with at most {compared_max} sessions in the session list, and the comparison shows at most {shown_max}. Opening a session from the comparison checks its details against the stored history."
+            ),
+        }
+    }
+
+    /// The fixed read and display bounds of the candidate comparison.
+    pub(crate) fn candidates_limits(&self, compared_max: usize, shown_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "開いたセッションと比べるのは、セッション一覧に入る最大{compared_max}件のセッションです。表示は最大{shown_max}件です。"
+            ),
+            Locale::En => format!(
+                "The opened session is compared with at most {compared_max} sessions in the session list, and at most {shown_max} are shown."
+            ),
+        }
+    }
+
+    pub(crate) fn candidates_shown(&self, shown: usize, matched: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "{matched}件のうち{shown}件を表示しています。ほかのセッションは画像の下に名前で示します。"
+            ),
+            Locale::En if matched == shown + 1 => format!(
+                "Showing {shown} of {matched} candidates. The other is named below the images."
+            ),
+            Locale::En => format!(
+                "Showing {shown} of {matched} candidates. The others are named below the images."
+            ),
+        }
+    }
+
+    pub(crate) fn candidates_comparison_limited(&self, compared_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "このプロジェクトには{compared_max}件を超えるセッションがあるため、一覧に入らない古いセッションは比べていません。"
+            ),
+            Locale::En => format!(
+                "This project has more than {compared_max} sessions, so older sessions outside the list were not compared."
+            ),
+        }
+    }
+
+    /// The label before the matching sessions that are not shown.
+    pub(crate) fn candidates_others_label(&self, count: usize) -> &'static str {
+        match (self.locale, count) {
+            (Locale::Ja, _) => "ほかに一致したセッション:",
+            (Locale::En, 1) => "Other matching session:",
+            (Locale::En, _) => "Other matching sessions:",
+        }
+    }
+
+    /// The comparison's badge: how many candidates are shown.
+    pub(crate) fn candidates_badge(&self, count: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!("候補{count}件"),
+            Locale::En => self.count(count, "candidate", "candidates"),
+        }
+    }
+
+    /// Alt text for a shared reference image loaded from `session`.
+    pub(crate) fn candidate_reference_alt(
+        &self,
+        role: impl AsRef<str>,
+        session: impl AsRef<str>,
+    ) -> String {
+        let role = self.role_label(role);
+        let session = session.as_ref();
+        match self.locale {
+            Locale::Ja => format!("{session}に記録された{role}"),
+            Locale::En => format!("{role} recorded in {session}"),
+        }
+    }
+
+    pub(crate) fn candidate_output_alt(&self, session: impl AsRef<str>) -> String {
+        let session = session.as_ref();
+        match self.locale {
+            Locale::Ja => format!("{session}のAI output"),
+            Locale::En => format!("AI output of {session}"),
         }
     }
 
@@ -1031,6 +1156,7 @@ impl Messages {
             self.session.entries(),
             self.derive.entries(),
             self.reuse.entries(),
+            self.candidates.entries(),
             self.presentation.entries(),
             self.error.entries(),
             self.values.entries(),

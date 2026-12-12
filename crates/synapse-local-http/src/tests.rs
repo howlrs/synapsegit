@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 use synapse_creator::{
-    CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session_with_note,
-    run_creator_session,
+    CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session,
+    begin_creator_session_with_note, run_creator_session,
 };
 use synapse_local_service::{
     CommittedCreatorSession, CommittedState, CreatorDecision, CreatorDecisionReceipt,
@@ -4352,4 +4352,581 @@ async fn export_form_without_a_usable_suggestion_renders_an_empty_name_and_no_hi
     let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
     assert_no_value(&page);
     assert!(defaults_by_date(&page, ARCHIVE_INPUT).is_empty());
+}
+
+/// Record complete sessions in one project: every `(session, current)` pair
+/// shares one Original and gets its own AI output.
+fn test_app_with_candidates(sessions: &[(&str, &str)]) -> (TestDirectory, Router) {
+    let directory = TestDirectory::new();
+    let repository = directory.0.join("repository");
+    fs::create_dir(&repository).unwrap();
+    let original = directory.0.join("candidate-original.png");
+    fs::write(&original, b"\x89PNG\r\n\x1a\ncandidate-original").unwrap();
+    for (session, current_bytes) in sessions {
+        let current = directory.0.join(format!("{session}-current.png"));
+        let ai_output = directory.0.join(format!("{session}-ai-output.gif"));
+        fs::write(&current, format!("\x7fPNG {current_bytes}")).unwrap();
+        fs::write(&ai_output, format!("GIF89a{session}")).unwrap();
+        run_creator_session(&CreatorRunOptions {
+            repository: repository.clone(),
+            session: (*session).into(),
+            original_image: original.clone(),
+            current_image: current,
+            ai_output,
+            subject_label: format!("Mural <{session}>"),
+            creator_name: "Test creator".into(),
+            disposition: CreatorDisposition::Defer,
+            rationale: None,
+        })
+        .unwrap();
+    }
+    let service = Arc::new(
+        LocalService::new([synapse_local_service::ProjectRegistration::new(
+            "demo",
+            "Candidate project",
+            repository,
+        )])
+        .unwrap(),
+    );
+    let application =
+        build_with_identity(service, 43123, "a".repeat(64), "local-test-instance".into());
+    (directory, application.into_router())
+}
+
+async fn page_html(app: &Router, path: &str, cookie: Option<&str>) -> (StatusCode, String) {
+    let mut builder = request(path);
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+fn candidate_order(html: &str) -> Vec<&str> {
+    html.split("data-candidate=\"")
+        .skip(1)
+        .map(|rest| &rest[..rest.find('"').unwrap()])
+        .collect()
+}
+
+#[tokio::test]
+async fn candidate_comparison_shows_only_sessions_with_the_same_references() {
+    let (_directory, app) = test_app_with_candidates(&[
+        ("candidate-a", "shared"),
+        ("candidate-b", "shared"),
+        ("candidate-c", "shared"),
+        ("other-current", "different"),
+    ]);
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-b/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_no_application_english(&html);
+    // The opened session comes first; the others follow the dashboard order.
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), 3, "{order:?}");
+    assert_eq!(order[0], "candidate-b");
+    for session in ["candidate-a", "candidate-c"] {
+        assert!(order.contains(&session), "{session}");
+        assert!(html.contains(&format!(
+            "href=\"/projects/demo/creator-sessions/{session}\""
+        )));
+    }
+    assert!(!html.contains("other-current"));
+    // Each AI output and the shared references use the existing verified
+    // image route and are loaded lazily by the browser.
+    for session in ["candidate-a", "candidate-b", "candidate-c"] {
+        assert!(html.contains(&format!(
+            "data-url=\"/api/v1/projects/demo/creator-sessions/{session}/images/ai-output\""
+        )));
+        assert!(html.contains(&format!("alt=\"{session}のAI output\"")));
+    }
+    for role in ["original", "current"] {
+        assert!(html.contains(&format!(
+            "data-url=\"/api/v1/projects/demo/creator-sessions/candidate-b/images/{role}\""
+        )));
+    }
+    assert!(html.contains("alt=\"candidate-bに記録されたOriginal\""));
+    assert_eq!(
+        html.matches("data-synapse-image-lazy").count(),
+        5,
+        "two shared references and three AI outputs"
+    );
+    // Per-card statuses stay silent; failures are announced by name in one
+    // live region, so successful loads are not announced.
+    assert_eq!(
+        html.matches("data-synapse-image-status class=\"muted\">")
+            .count(),
+        5
+    );
+    assert_eq!(html.matches("role=\"status\"").count(), 1);
+    // Each failure is announced once: later additions do not re-read earlier ones.
+    assert!(html.contains(
+        "role=\"status\" aria-atomic=\"false\" aria-relevant=\"additions\" data-synapse-image-failures"
+    ));
+    assert_eq!(
+        html.matches("data-failure-announcer=\"candidate-image-failures\"")
+            .count(),
+        5
+    );
+    // References and candidates share one grid, references first.
+    let grid = &html[html.find("candidate-grid").unwrap()..];
+    assert!(
+        grid.find("data-reference=\"Original\"").unwrap() < grid.find("data-candidate=").unwrap()
+    );
+    // The grouping is labelled unverified, its bounds are stated, and the
+    // page offers no write.
+    assert!(html.contains("data-candidates-unverified"));
+    assert!(html.contains("この選び方は検証していません。"));
+    assert!(!html.contains("class=\"notice\" data-tone=\"warning\""));
+    assert!(html.contains("最大200件"));
+    assert!(html.contains("表示は最大6件"));
+    assert!(!html.contains("data-candidate-shown"));
+    assert!(!html.contains("<form"));
+    assert!(!html.contains("data-synapse-api-form"));
+    // Recorded overview fields are shown, with user text escaped.
+    assert!(html.contains("Mural &#60;candidate-a&#62;"));
+    assert!(!html.contains("Mural <candidate-a>"));
+    assert!(html.contains("</span> 保留</p>"));
+
+    let image = app
+        .clone()
+        .oneshot(
+            request("/api/v1/projects/demo/creator-sessions/candidate-a/images/ai-output")
+                .header("x-synapse-local-token", "a".repeat(64))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(image.status(), StatusCode::OK);
+    let bytes = to_bytes(image.into_body(), 1024).await.unwrap();
+    assert_eq!(&bytes[..], b"GIF89acandidate-a");
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-b/candidates",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<html lang=\"en\">"));
+    assert!(html.contains("<h1>Compare candidates</h1>"));
+    assert!(html.contains("That choice is not verified."));
+    assert!(html.contains("The opened session is compared with at most 200 sessions in the session list, and at most 6 are shown."));
+    assert!(html.contains("alt=\"AI output of candidate-a\""));
+    assert!(html.contains("alt=\"Original recorded in candidate-b\""));
+    assert!(html.contains("Opened session"));
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/other-current/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(candidate_order(&html), ["other-current"]);
+    assert!(html.contains("data-candidate-none"));
+}
+
+#[tokio::test]
+async fn session_page_links_to_candidates_only_when_others_share_its_references() {
+    let (_directory, app) = test_app_with_candidates(&[
+        ("candidate-a", "shared"),
+        ("candidate-b", "shared"),
+        ("other-current", "different"),
+    ]);
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/candidate-a", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("href=\"/projects/demo/creator-sessions/candidate-a/candidates\""));
+    assert!(html.contains("同じOriginal／Currentの候補2件を並べて比較"));
+    assert!(html.contains(
+        "このセッションと比べるのはセッション一覧の最大200件で、比較画面の表示は最大6件です。"
+    ));
+    let (_, english) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-a",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(english.contains("Compare 2 candidates with the same Original and Current"));
+
+    let (status, html) =
+        page_html(&app, "/projects/demo/creator-sessions/other-current", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("/candidates\""));
+    assert!(!html.contains("data-candidates-link"));
+}
+
+#[tokio::test]
+async fn candidate_comparison_rejects_unknown_sessions_and_projects() {
+    let (_directory, app) = test_app_with_candidates(&[("candidate-a", "shared")]);
+    for path in [
+        "/projects/demo/creator-sessions/missing/candidates",
+        "/projects/demo/creator-sessions/Not-A-Slug/candidates",
+        "/projects/unknown/creator-sessions/candidate-a/candidates",
+    ] {
+        let (status, html) = page_html(&app, path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(html.contains("<html lang=\"ja\">"), "{path}");
+        assert!(!html.contains("data-candidate="), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn candidate_comparison_states_how_many_matches_it_does_not_show() {
+    let sessions = (0..=synapse_local_service::MAX_CREATOR_CANDIDATES)
+        .map(|index| format!("candidate-{index}"))
+        .collect::<Vec<_>>();
+    let pairs = sessions
+        .iter()
+        .map(|session| (session.as_str(), "shared"))
+        .collect::<Vec<_>>();
+    let (_directory, app) = test_app_with_candidates(&pairs);
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    assert_eq!(order[0], "candidate-0");
+    assert!(html.contains("data-candidate-shown"));
+    assert!(html.contains("7件のうち6件を表示しています。"));
+    let (_, english) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0/candidates",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(english.contains("Showing 6 of 7 candidates. The other is named below the images."));
+    assert!(english.contains("data-candidate-others>Other matching session: <a "));
+    // The one match beyond the cap is named as a plain link.
+    let others = &html[html.find("data-candidate-others").unwrap()..];
+    assert!(others.starts_with("data-candidate-others>ほかに一致したセッション: <a href=\"/projects/demo/creator-sessions/candidate-1\">candidate-1</a></p>"), "{others:.200}");
+
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/candidate-0", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("同じOriginal／Currentの候補を並べて比較（7件中6件を表示）"));
+    let (_, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(html.contains("Compare candidates with the same Original and Current (6 of 7 shown)"));
+}
+
+fn ref_head(repository: &synapse_core::Repository, name: &str) -> String {
+    repository
+        .refs()
+        .snapshot()
+        .unwrap()
+        .refs
+        .into_iter()
+        .find(|reference| reference.name == name)
+        .unwrap()
+        .head
+}
+
+/// Point new sessions' Ref pairs at `heads` (a Proposal and a Decision head),
+/// as if each had been recorded from the same references. Creating hundreds of
+/// real sessions in a test would take minutes. Each pair gets a strictly
+/// later reflog time and event than anything before it.
+fn publish_session_copies(
+    repository: &mut synapse_core::Repository,
+    heads: &(String, String),
+    sessions: &[String],
+) {
+    let mut occurred_at = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i64;
+    for session in sessions {
+        for (prefix, head) in [
+            ("proposal/creator-agent", &heads.0),
+            ("decision/creator", &heads.1),
+        ] {
+            occurred_at += 1;
+            repository
+                .update_ref(synapse_sqlite::RefUpdate {
+                    ref_name: &format!("{prefix}/{session}"),
+                    expected_head: None,
+                    new_head: head,
+                    metadata: synapse_sqlite::ReflogMetadata::at(occurred_at),
+                })
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn candidate_comparison_compares_only_the_session_list_window_and_says_so() {
+    let (directory, app) = test_app_with_candidates(&[("opened-oldest", "shared")]);
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    let heads = (
+        ref_head(&repository, "proposal/creator-agent/opened-oldest"),
+        ref_head(&repository, "decision/creator/opened-oldest"),
+    );
+    // 200 copies newer than the opened session fill the window exactly. Every
+    // Ref update gets its own later event, so the window does not depend on
+    // tie-breaking.
+    let copies = (0..synapse_local_service::MAX_CREATOR_SESSION_SUMMARIES)
+        .map(|index| format!("copy-{index:03}"))
+        .collect::<Vec<_>>();
+    publish_session_copies(&mut repository, &heads, &copies);
+    let candidates_path = "/projects/demo/creator-sessions/opened-oldest/candidates";
+
+    // 201 sessions: only the opened one lies outside the 200 rows, so every
+    // other session was compared and nothing is reported as skipped.
+    let (status, html) = page_html(&app, candidates_path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    // The opened session comes first although it is outside the window.
+    assert_eq!(order[0], "opened-oldest");
+    assert!(html.contains("201件のうち6件を表示しています。"));
+    assert!(!html.contains("data-candidate-comparison-limited"));
+
+    // 202 sessions: a newer copy pushes the oldest copy out of the window.
+    // That matching session is now neither compared, shown, nor counted.
+    publish_session_copies(&mut repository, &heads, &["copy-newest".to_owned()]);
+    drop(repository);
+    let (status, html) = page_html(&app, candidates_path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    assert_eq!(order[0], "opened-oldest");
+    assert_eq!(order[1], "copy-newest");
+    assert!(!html.contains("copy-000"));
+    // 200 compared rows plus the opened session.
+    assert!(html.contains("201件のうち6件を表示しています。"));
+    assert!(html.contains("data-candidate-comparison-limited"));
+    assert!(html.contains("このプロジェクトには200件を超えるセッションがあるため"));
+    // The 195 matches beyond the cap are named; the newest copies are shown.
+    let others = &html[html.find("data-candidate-others").unwrap()..];
+    let others = &others[..others.find("</p>").unwrap()];
+    assert_eq!(others.matches("<a href=").count(), 195);
+    assert!(others.contains(">copy-001</a>"));
+
+    let (status, html) =
+        page_html(&app, "/projects/demo/creator-sessions/opened-oldest", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("同じOriginal／Currentの候補を並べて比較（201件中6件を表示）"));
+}
+
+/// Publish a decision Ref for `session` whose head copies the base checkpoint
+/// of `source` with a Tree that lacks `missing_entry`. The closure stays
+/// valid, so the repository still verifies; only the grouping key is absent.
+fn publish_session_without_entry(
+    repository: &mut synapse_core::Repository,
+    source: &str,
+    session: &str,
+    missing_entry: &str,
+) {
+    let read = |repository: &synapse_core::Repository, oid: &str| -> serde_json::Value {
+        serde_json::from_slice(&repository.objects().read_raw(oid).unwrap().unwrap()).unwrap()
+    };
+    let decision = read(
+        repository,
+        &ref_head(repository, &format!("decision/creator/{source}")),
+    );
+    let mut base = read(repository, decision["parents"][0].as_str().unwrap());
+    let mut tree = read(repository, base["snapshot"].as_str().unwrap());
+    tree["entries"]
+        .as_object_mut()
+        .unwrap()
+        .remove(missing_entry)
+        .unwrap();
+    base["snapshot"] = repository
+        .put_object(&serde_json::to_vec(&tree).unwrap())
+        .unwrap()
+        .oid
+        .into();
+    let head = repository
+        .put_object(&serde_json::to_vec(&base).unwrap())
+        .unwrap()
+        .oid;
+    repository
+        .update_ref(synapse_sqlite::RefUpdate {
+            ref_name: &format!("decision/creator/{session}"),
+            expected_head: None,
+            new_head: &head,
+            metadata: synapse_sqlite::ReflogMetadata::at(1),
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn candidate_cards_show_only_recorded_decisions_and_missing_references_degrade() {
+    let (directory, app) =
+        test_app_with_candidates(&[("decided-a", "shared"), ("decided-b", "shared")]);
+    // An interrupted proposal with the same references has no decision.
+    let original = directory.0.join("candidate-original.png");
+    let current = directory.0.join("interrupted-current.png");
+    let ai_output = directory.0.join("interrupted-ai-output.gif");
+    fs::write(&current, "\x7fPNG shared").unwrap();
+    fs::write(&ai_output, "GIF89ainterrupted").unwrap();
+    drop(
+        begin_creator_session(&CreatorBeginOptions {
+            repository: directory.0.join("repository"),
+            session: "interrupted".into(),
+            original_image: original,
+            current_image: current,
+            ai_output,
+            subject_label: "Interrupted candidate".into(),
+            creator_name: "Test creator".into(),
+        })
+        .unwrap(),
+    );
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    publish_session_without_entry(&mut repository, "decided-a", "no-current", "current.image");
+    drop(repository);
+    // A review waiting in this process, from the same references.
+    let boundary = "candidate-pending";
+    let begin = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/creator-sessions",
+            format!("multipart/form-data; boundary={boundary}"),
+            Body::from(multipart_body(
+                boundary,
+                &[
+                    ("session", "text/plain; charset=utf-8", b"awaiting"),
+                    (
+                        "subject_label",
+                        "text/plain; charset=utf-8",
+                        b"Awaiting review",
+                    ),
+                    ("creator_name", "text/plain; charset=utf-8", b"HTTP creator"),
+                    (
+                        "original_image",
+                        "application/octet-stream",
+                        b"\x89PNG\r\n\x1a\ncandidate-original",
+                    ),
+                    (
+                        "current_image",
+                        "application/octet-stream",
+                        b"\x7fPNG shared",
+                    ),
+                    ("ai_output", "application/octet-stream", b"GIF89aawaiting"),
+                ],
+            )),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(begin.status(), StatusCode::CREATED);
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/decided-a/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), 4, "{order:?}");
+    assert!(order.contains(&"interrupted"));
+    assert!(order.contains(&"awaiting"));
+    assert!(!order.contains(&"no-current"));
+    let card = |session: &str| {
+        let start = html.find(&format!("data-candidate=\"{session}\"")).unwrap();
+        let end = html[start..].find("</figure>").unwrap() + start;
+        html[start..end].to_owned()
+    };
+    let interrupted = card("interrupted");
+    assert!(interrupted.contains("未完了"));
+    assert!(!interrupted.contains("取得できません</p>"));
+    assert!(interrupted.contains("未完了</span></p>"), "{interrupted}");
+    assert!(card("decided-b").contains("完了</span> 保留</p>"));
+    // A review awaiting a decision has neither a decision nor a time yet,
+    // so neither is printed as "unavailable".
+    let awaiting = card("awaiting");
+    assert!(awaiting.contains("レビュー待ち</span></p>"), "{awaiting}");
+    assert!(!awaiting.contains("data-candidate-time"), "{awaiting}");
+    assert!(!awaiting.contains("取得できません"), "{awaiting}");
+    assert!(interrupted.contains("data-candidate-time"));
+    assert!(card("decided-b").contains("data-candidate-time"));
+
+    // Without readable references nothing is grouped, no image is requested,
+    // and both pages still render.
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/no-current/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("data-candidate-references-unavailable"));
+    assert!(html.contains("このセッションのOriginalとCurrentを概要から読み取れない"));
+    assert!(!html.contains("data-synapse-image"));
+    assert!(!html.contains("data-reference"));
+    assert!(candidate_order(&html).is_empty());
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/no-current", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("data-candidates-link"));
+}
+
+#[tokio::test]
+async fn dashboard_rows_awaiting_review_show_no_unavailable_decision_or_time() {
+    let (_directory, app, _fixture) = test_app_with_creator("Demo project");
+    let boundary = "dashboard-awaiting";
+    let begin = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/creator-sessions",
+            format!("multipart/form-data; boundary={boundary}"),
+            Body::from(valid_creator_multipart(boundary)),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(begin.status(), StatusCode::CREATED);
+
+    for (cookie, unavailable, adopt) in [
+        (None, "取得できません", "採用"),
+        (Some("synapse_local_lang=en"), "Unavailable", "adopt"),
+    ] {
+        let (status, html) = page_html(&app, "/projects/demo", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        let row = |session: &str| {
+            html.split("<tr data-creator-session-row")
+                .skip(1)
+                .map(|row| &row[..row.find("</tr>").unwrap()])
+                .find(|row| row.contains(&format!("/creator-sessions/{session}\"")))
+                .unwrap()
+                .to_owned()
+        };
+        // The waiting review shows its state alone and "—" for the time; the
+        // filter attributes stay usable (state "pending", no disposition).
+        let awaiting = row("web-review");
+        assert!(
+            awaiting.starts_with(" data-state=\"pending\" data-disposition=\"\""),
+            "{awaiting}"
+        );
+        assert!(awaiting.contains("</span></td>"), "{awaiting}");
+        assert!(awaiting.contains("<td>—</td>"), "{awaiting}");
+        assert!(!awaiting.contains(unavailable), "{awaiting}");
+        // A recorded decision and time are still shown.
+        let complete = row("render-session");
+        assert!(complete.contains("data-disposition=\"adopt\""));
+        assert!(
+            complete.contains(&format!("</span> {adopt}</td>")),
+            "{complete}"
+        );
+        assert!(complete.contains("data-local-time"));
+    }
 }

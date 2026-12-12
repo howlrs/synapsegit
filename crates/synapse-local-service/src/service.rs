@@ -44,6 +44,9 @@ pub const MAX_CREATOR_SESSIONS: usize = 50_000;
 /// The dashboard reads no more than this many ref-selected rows. Each visible
 /// persisted row receives at most six unverified structured CAS reads.
 pub const MAX_CREATOR_SESSION_SUMMARIES: usize = 200;
+/// The candidate comparison page shows at most this many sessions, including
+/// the opened one. Each shown AI output is a separate verified image read.
+pub const MAX_CREATOR_CANDIDATES: usize = 6;
 pub const IMAGE_RESPONSE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_PENDING_CREATOR_SESSIONS: usize = 64;
 pub const MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT: usize = 8;
@@ -882,6 +885,14 @@ impl LocalService {
         }
     }
 
+    /// Return one catalog project without opening its repository.
+    pub fn project(&self, project_key: &str) -> Result<ProjectSummary, ServiceError> {
+        Ok(project_summary(
+            self.entry(project_key)?,
+            self.archive_root.is_some(),
+        ))
+    }
+
     pub fn project_status(&self, project_key: &str) -> Result<ProjectStatus, ServiceError> {
         let entry = self.entry(project_key)?;
         let repository = open_repository(entry)?;
@@ -1625,6 +1636,85 @@ impl LocalService {
         }
         derived.sort();
         Ok(derived)
+    }
+
+    /// Group the sessions that record the same Original and Current Blob OIDs
+    /// as `session`, for side-by-side display of their AI outputs.
+    ///
+    /// The grouping is an unverified overview with the dashboard's bounds: it
+    /// compares only the dashboard rows (at most
+    /// [`MAX_CREATOR_SESSION_SUMMARIES`]), reads at most a Commit and its Tree
+    /// per row, and adds the usual overview fields only to the returned
+    /// candidates (at most [`MAX_CREATOR_CANDIDATES`]). It builds no report and
+    /// grants no authority; the opened session comes first even when it is
+    /// older than the compared rows.
+    pub fn creator_session_candidates(
+        &self,
+        project_key: &str,
+        session: &str,
+    ) -> Result<CreatorCandidateGroup, ServiceError> {
+        let (repository, mut group) =
+            self.group_creator_session_candidates(project_key, session)?;
+        enrich_display_session_summaries(&repository, &mut group.candidates);
+        Ok(group)
+    }
+
+    /// Count the sessions [`Self::creator_session_candidates`] would match,
+    /// including `session`, without reading the candidates' overview fields.
+    ///
+    /// The count is the same unverified, bounded hint; it is 1 when the opened
+    /// session's references cannot be read.
+    pub fn creator_session_candidate_count(
+        &self,
+        project_key: &str,
+        session: &str,
+    ) -> Result<usize, ServiceError> {
+        Ok(self
+            .group_creator_session_candidates(project_key, session)?
+            .1
+            .matched)
+    }
+
+    fn group_creator_session_candidates(
+        &self,
+        project_key: &str,
+        session: &str,
+    ) -> Result<(Repository, CreatorCandidateGroup), ServiceError> {
+        if !is_slug(session) {
+            return Err(ServiceError::session_not_found());
+        }
+        let repository = self.open_repository(project_key)?;
+        let snapshot = capture_snapshot(&repository)?;
+        let sessions = self.dashboard_sessions_with_pending(&repository, &snapshot, project_key)?;
+        let opened = sessions
+            .iter()
+            .find(|summary| summary.session == session)
+            .cloned()
+            .ok_or_else(ServiceError::session_not_found)?;
+        // Only a session other than the opened one left outside the compared
+        // rows means something was not compared; the opened session itself
+        // may sit just outside them.
+        let comparison_limited = sessions
+            .iter()
+            .skip(MAX_CREATOR_SESSION_SUMMARIES)
+            .any(|summary| summary.session != session);
+        let rows = display_session_summaries(sessions);
+        let references = shallow_reference_images(&repository, &opened);
+        let references_available = references.is_some();
+        let (candidates, other_matches) = match references {
+            Some(references) => group_candidates(opened, rows, |row| {
+                shallow_reference_images(&repository, row).as_ref() == Some(&references)
+            }),
+            None => (vec![opened], Vec::new()),
+        };
+        let group = CreatorCandidateGroup {
+            references_available,
+            matched: candidates.len() + other_matches.len(),
+            candidates,
+            other_matches,
+            comparison_limited,
+        };
+        Ok((repository, group))
     }
 
     /// Build the session detail and, when incomplete, its structured
@@ -2649,6 +2739,89 @@ fn shallow_source_from_activity(activity: &serde_json::Value) -> Option<String> 
     })
 }
 
+/// Read the Original and Current Blob OIDs named by a session head's Tree.
+///
+/// Every creator Commit keeps the base checkpoint's `original.image` and
+/// `current.image` entries: the Proposal Tree extends the base Tree, and a
+/// Decision selects one of the two. So any head identifies the references a
+/// session was created from. This reads at most the Commit and its Tree and is
+/// an unverified grouping hint only.
+fn shallow_reference_images(
+    repository: &Repository,
+    summary: &CreatorSessionSummary,
+) -> Option<(String, String)> {
+    let head = summary
+        .decision_head
+        .as_deref()
+        .or(summary.proposal_head.as_deref())?;
+    reference_images_from_head(head, |oid| read_pending_json(repository, oid).ok())
+}
+
+/// The object family an OID names, from its lexical prefix only. The store
+/// validates the complete OID again before any read.
+fn oid_has_kind(oid: &str, kind: &str) -> bool {
+    oid.split_once(':')
+        .is_some_and(|(prefix, _)| prefix == kind)
+}
+
+/// Follow `head` to its Tree through `read`, checking each OID's family
+/// before reading it, so a malformed Commit that names a Blob or a Record as
+/// its snapshot never makes this hint read that object. The two grouping keys
+/// are compared, not read, and must name Blobs.
+fn reference_images_from_head(
+    head: &str,
+    mut read: impl FnMut(&str) -> Option<serde_json::Value>,
+) -> Option<(String, String)> {
+    if !oid_has_kind(head, "commit") {
+        return None;
+    }
+    let commit = read(head)?;
+    if commit.get("object_type")?.as_str()? != "commit" {
+        return None;
+    }
+    let tree_oid = commit.get("snapshot")?.as_str()?;
+    if !oid_has_kind(tree_oid, "tree") {
+        return None;
+    }
+    let tree = read(tree_oid)?;
+    if tree.get("object_type")?.as_str()? != "tree" {
+        return None;
+    }
+    let entries = tree.get("entries")?.as_object()?;
+    let blob = |name: &str| {
+        let entry = entries.get(name)?;
+        if entry.get("entry_kind")?.as_str()? != "blob" {
+            return None;
+        }
+        let oid = entry.get("oid")?.as_str()?;
+        oid_has_kind(oid, "blob").then(|| oid.to_owned())
+    };
+    Some((blob("original.image")?, blob("current.image")?))
+}
+
+/// Put the opened session first, then every other row that `same_references`
+/// accepts, in row order, up to [`MAX_CREATOR_CANDIDATES`]. The names of the
+/// matching rows beyond the cap are returned separately.
+fn group_candidates(
+    opened: CreatorSessionSummary,
+    rows: Vec<CreatorSessionSummary>,
+    mut same_references: impl FnMut(&CreatorSessionSummary) -> bool,
+) -> (Vec<CreatorSessionSummary>, Vec<String>) {
+    let mut candidates = vec![opened];
+    let mut others = Vec::new();
+    for row in rows {
+        if row.session == candidates[0].session || !same_references(&row) {
+            continue;
+        }
+        if candidates.len() < MAX_CREATOR_CANDIDATES {
+            candidates.push(row);
+        } else {
+            others.push(row.session);
+        }
+    }
+    (candidates, others)
+}
+
 fn diagnostic_from_fixed_summary(
     snapshot: &RefSnapshot,
     summary: CreatorSessionSummary,
@@ -3604,6 +3777,119 @@ mod tests {
                 .iter()
                 .any(|row| row.session == "zz-restarted")
         );
+    }
+
+    #[test]
+    fn candidates_put_the_opened_session_first_and_name_matches_beyond_the_cap() {
+        let rows = (0..10)
+            .map(|index| summary(format!("row-{index}"), None, None))
+            .collect::<Vec<_>>();
+        let same = |row: &CreatorSessionSummary| row.session != "row-1";
+        let names = |rows: &[CreatorSessionSummary]| {
+            rows.iter()
+                .map(|row| row.session.clone())
+                .collect::<Vec<_>>()
+        };
+        // The opened session is older than every compared row.
+        let opened = summary("opened".into(), None, None);
+        let (candidates, others) = group_candidates(opened, rows.clone(), same);
+        assert_eq!(candidates.len(), MAX_CREATOR_CANDIDATES);
+        assert_eq!(
+            names(&candidates),
+            ["opened", "row-0", "row-2", "row-3", "row-4", "row-5"]
+        );
+        assert_eq!(others, ["row-6", "row-7", "row-8", "row-9"]);
+
+        // An opened row inside the compared rows is neither repeated nor
+        // listed again, and the comparison is never asked about itself.
+        let opened = rows[3].clone();
+        let (candidates, others) = group_candidates(opened, rows.clone(), |row| {
+            assert_ne!(row.session, "row-3");
+            same(row)
+        });
+        assert_eq!(candidates[0].session, "row-3");
+        assert_eq!(candidates.len() + others.len(), 9);
+        assert!(!names(&candidates[1..]).contains(&"row-3".to_owned()));
+        assert!(!others.contains(&"row-3".to_owned()));
+
+        let (candidates, others) = group_candidates(rows[0].clone(), rows.clone(), |_| false);
+        assert_eq!(candidates.len(), 1);
+        assert!(others.is_empty());
+    }
+
+    #[test]
+    fn reference_images_check_each_oid_family_before_reading_it() {
+        let oid = |kind: &str, fill: char| {
+            format!("{kind}:sg-oid-v1:sha256:{}", fill.to_string().repeat(64))
+        };
+        let commit =
+            |snapshot: &str| serde_json::json!({ "object_type": "commit", "snapshot": snapshot });
+        let tree = |original: &str, current: &str| {
+            serde_json::json!({
+                "object_type": "tree",
+                "entries": {
+                    "original.image": { "entry_kind": "blob", "oid": original },
+                    "current.image": { "entry_kind": "blob", "oid": current },
+                },
+            })
+        };
+        let resolve = |head: &str, objects: &BTreeMap<String, serde_json::Value>| {
+            let mut reads = Vec::new();
+            let references = reference_images_from_head(head, |oid| {
+                reads.push(oid.to_owned());
+                objects.get(oid).cloned()
+            });
+            (references, reads)
+        };
+        let head = oid("commit", 'a');
+        let tree_oid = oid("tree", 'b');
+        let original = oid("blob", 'c');
+        let current = oid("blob", 'd');
+        let valid = BTreeMap::from([
+            (head.clone(), commit(&tree_oid)),
+            (tree_oid.clone(), tree(&original, &current)),
+        ]);
+        let (references, reads) = resolve(&head, &valid);
+        assert_eq!(references, Some((original.clone(), current.clone())));
+        assert_eq!(reads, [head.clone(), tree_oid.clone()]);
+
+        // A head or snapshot of the wrong family is skipped without reading
+        // it, so a large Blob named there is never loaded.
+        let large_blob = oid("blob", 'e');
+        for (opened, objects) in [
+            (large_blob.clone(), BTreeMap::new()),
+            (
+                head.clone(),
+                BTreeMap::from([(head.clone(), commit(&large_blob))]),
+            ),
+            (
+                head.clone(),
+                BTreeMap::from([(head.clone(), commit(&oid("record", 'f')))]),
+            ),
+        ] {
+            let (references, reads) = resolve(&opened, &objects);
+            assert_eq!(references, None);
+            assert!(
+                reads.iter().all(|read| oid_has_kind(read, "commit")),
+                "{reads:?}"
+            );
+        }
+
+        // Grouping keys must name Blobs and both must be present.
+        for broken in [
+            tree(&oid("commit", 'c'), &current),
+            tree(&original, &oid("tree", 'd')),
+            serde_json::json!({
+                "object_type": "tree",
+                "entries": { "original.image": { "entry_kind": "blob", "oid": original } },
+            }),
+        ] {
+            let objects = BTreeMap::from([
+                (head.clone(), commit(&tree_oid)),
+                (tree_oid.clone(), broken),
+            ]);
+            assert_eq!(resolve(&head, &objects).0, None);
+        }
     }
 
     #[test]

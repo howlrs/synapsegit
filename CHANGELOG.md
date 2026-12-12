@@ -31,6 +31,18 @@ milestone.
   example in the archive name fields is gone, and the restore form's archive
   name stays empty. The derive and re-review forms still start empty, and the
   Inbox session field is unchanged.
+- A comparison page in the localhost app shows side by side the AI outputs of
+  sessions that record the same Original and Current, such as several
+  candidates tried from one record. Until now each candidate had to be opened
+  one session at a time. A session page links to the comparison when other
+  sessions share its Original and Current, and each candidate links back to its
+  own session page, where Adopt, Reject, and Defer are recorded as before. The
+  page changes no records, picks no candidate, and does not align or diff the
+  images. The grouping is an unverified overview: the opened session is
+  compared only with the sessions in the session list (at most 200), at most
+  six candidates are shown and the link says when more match, and each image
+  is a verified read that starts as it scrolls into view. As on session pages,
+  damage anywhere in the repository stops the images until `synapse repair`.
 
 ### Changed
 
@@ -97,6 +109,10 @@ milestone.
   verified proposal. If the note cannot be read, the page says so instead of
   claiming there is none. The JSON session API is unchanged; the note of an
   interrupted proposal remains available from its re-review confirmation.
+- On the session list, a session awaiting review showed "Unavailable" for its
+  decision and recorded time, which read like a failed read. It has neither
+  yet, so the row now shows its state alone and "—" for the time.
+  "Unavailable" still marks a value that should exist but cannot be read.
 
 ## [1.5.0] - 2026-11-07
 

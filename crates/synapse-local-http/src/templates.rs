@@ -4,8 +4,8 @@ use axum::response::{IntoResponse, Response};
 
 use crate::i18n::Messages;
 use crate::views::{
-    ArchiveView, ImageView, ProjectCardView, RefView, ReflogView, SessionPageView,
-    SessionSummaryView, TimelineView,
+    ArchiveView, CandidatesPageView, ImageView, ProjectCardView, RefView, ReflogView,
+    SessionPageView, SessionSummaryView, TimelineView,
 };
 
 pub(crate) const APP_CSS: &str = include_str!("../assets/app.css");
@@ -134,6 +134,10 @@ pub(crate) struct SessionTemplate<'a> {
     pub(crate) report_proposal_head: &'a str,
     pub(crate) report_decision_head: &'a str,
     pub(crate) derived_sessions: &'a [String],
+    /// The comparison link text; empty unless another session records the
+    /// same Original and Current in the unverified overview.
+    pub(crate) candidates_link: &'a str,
+    pub(crate) candidates_hint: &'a str,
 }
 
 impl<'a> SessionTemplate<'a> {
@@ -198,6 +202,10 @@ impl<'a> SessionTemplate<'a> {
             report_proposal_head: &view.report_proposal_head,
             report_decision_head: &view.report_decision_head,
             derived_sessions,
+            // The comparison link comes from the unverified grouping, not the
+            // verified view; the session page handler sets it when it applies.
+            candidates_link: "",
+            candidates_hint: "",
         }
     }
 }
@@ -235,6 +243,18 @@ pub(crate) struct ReuseTemplate<'a> {
     pub(crate) project_key: &'a str,
     pub(crate) project_label: &'a str,
     pub(crate) preview: &'a synapse_local_service::CreatorReuseSourcePreview,
+}
+
+#[derive(Template)]
+#[template(path = "candidates.html")]
+pub(crate) struct CandidatesTemplate<'a> {
+    pub(crate) m: &'static Messages,
+    pub(crate) page_title: &'a str,
+    pub(crate) token: &'a str,
+    pub(crate) project_key: &'a str,
+    pub(crate) project_label: &'a str,
+    pub(crate) session: &'a str,
+    pub(crate) view: &'a CandidatesPageView,
 }
 
 #[derive(Template)]
