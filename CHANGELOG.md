@@ -7,6 +7,18 @@ milestone.
 
 ## [Unreleased]
 
+### Added
+
+- SynapseGit has a project icon: an S-shaped line that joins an open circle
+  (an AI candidate nobody has decided on yet) to a filled circle (a recorded
+  human decision). The local app shows it beside the product name and as the
+  browser tab icon, served from `/assets/icon.svg`; it replaces the "SG"
+  letters in the header. The source is `docs/assets/brand/synapsegit-icon.svg`,
+  a static SVG with no script, font, or external reference.
+  `docs/distribution.md` describes where it is used and how to display it.
+  Like the name, the icon is not licensed for other uses: LICENSE Section 4(g)
+  requires the rights holders' written permission.
+
 ### Changed
 
 - Updated `jsonschema` 0.60.2 → 0.63.2, `toml` 1.1.8 → 1.2.3, `mime` 0.3.17 →
