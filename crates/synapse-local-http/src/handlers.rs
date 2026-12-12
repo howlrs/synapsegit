@@ -12,8 +12,8 @@ use synapse_local_service::{
     ArchiveExportRequest, ArchiveRestoreRequest, ArchiveResultKind,
     BeginReuseCreatorSessionRequest, BeginStagedImportInboxRequest, CreatorDecisionRequest,
     CreatorDecisionResponse, CreatorImage, CreatorSessionState, HealthResponse, ImageRole,
-    LocalService, OperationKind, OperationResult, OperationState, Problem as ServiceProblem,
-    ProjectConfirmation, ReflogQuery, ServiceError,
+    LocalService, OperationKind, OperationResult, OperationState, PresentationSidecarRequest,
+    Problem as ServiceProblem, ProjectConfirmation, ReflogQuery, ServiceError,
 };
 
 use crate::i18n::{Locale, Messages};
@@ -241,7 +241,7 @@ pub(crate) async fn api_begin_derived_creator_session(
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReuseRequest {
+pub(crate) struct ReuseRequest {
     confirmation_id: String,
     session: String,
     creator_name: String,
@@ -269,7 +269,7 @@ pub(crate) async fn api_creator_reuse(
             ));
         }
     };
-    let request = match serde_json::from_slice::<ReuseRequest>(&body) {
+    let request = match parse_json_object::<ReuseRequest>(&body) {
         Ok(value) => value,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -326,7 +326,7 @@ pub(crate) async fn api_decide_creator_session(
             ));
         }
     };
-    let decision = match serde_json::from_slice::<CreatorDecisionRequest>(&body) {
+    let decision = match parse_json_object::<CreatorDecisionRequest>(&body) {
         Ok(decision) => decision,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -378,7 +378,7 @@ pub(crate) async fn api_start_fsck(
             ));
         }
     };
-    let confirmation = match serde_json::from_slice::<ProjectConfirmation>(&body) {
+    let confirmation = match parse_json_object::<ProjectConfirmation>(&body) {
         Ok(confirmation) => confirmation,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -483,7 +483,7 @@ pub(crate) async fn api_start_archive_export(
             ));
         }
     };
-    let export = match serde_json::from_slice::<ArchiveExportRequest>(&body) {
+    let export = match parse_json_object::<ArchiveExportRequest>(&body) {
         Ok(export) => export,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -592,7 +592,7 @@ pub(crate) async fn api_start_archive_restore(
             ));
         }
     };
-    let restore = match serde_json::from_slice::<ArchiveRestoreRequest>(&body) {
+    let restore = match parse_json_object::<ArchiveRestoreRequest>(&body) {
         Ok(restore) => restore,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -736,6 +736,15 @@ fn is_exact_json_content_type(headers: &HeaderMap) -> bool {
     single_content_type(headers)
         .and_then(|value| value.parse::<mime::Mime>().ok())
         .is_some_and(|media_type| media_type == mime::APPLICATION_JSON)
+}
+
+pub(crate) fn parse_json_object<T: DeserializeOwned>(body: &[u8]) -> serde_json::Result<T> {
+    // Derived structs can also deserialize arrays positionally. Check the
+    // opening byte, then deserialize the original bytes to keep field checks.
+    if !body.trim_ascii_start().starts_with(b"{") {
+        return Err(serde::de::Error::custom("expected a JSON object"));
+    }
+    serde_json::from_slice(body)
 }
 
 pub(crate) fn has_exact_part_content_type(headers: &HeaderMap, expected: &mime::Mime) -> bool {
@@ -949,7 +958,7 @@ pub(crate) async fn api_begin_staged_import_inbox(
             ));
         }
     };
-    let request = match serde_json::from_slice::<BeginStagedImportInboxRequest>(&body) {
+    let request = match parse_json_object::<BeginStagedImportInboxRequest>(&body) {
         Ok(request) => request,
         Err(_) => {
             return failure_response(HttpFailure::request(
@@ -1754,17 +1763,16 @@ pub(crate) async fn api_presentation_sidecar(
             ));
         }
     };
-    let input =
-        match serde_json::from_slice::<synapse_local_service::PresentationSidecarRequest>(&body) {
-            Ok(input) => input,
-            Err(_) => {
-                return failure_response(HttpFailure::request(
-                    &state,
-                    "local_request_denied",
-                    "The presentation JSON is invalid or contains an unknown or duplicate field.",
-                ));
-            }
-        };
+    let input = match parse_json_object::<PresentationSidecarRequest>(&body) {
+        Ok(input) => input,
+        Err(_) => {
+            return failure_response(HttpFailure::request(
+                &state,
+                "local_request_denied",
+                "The presentation JSON is invalid or contains an unknown or duplicate field.",
+            ));
+        }
+    };
     let key = project_key.clone();
     api_blocking(state.clone(), key, move |service| {
         service.prepare_presentation_sidecar(&project_key, input)
