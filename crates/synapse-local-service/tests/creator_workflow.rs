@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use synapse_core::Repository;
 use synapse_local_service::{
     BeginCreatorSessionRequest, BeginReuseCreatorSessionRequest, CompleteState, CreatorDecision,
-    CreatorDecisionRequest, CreatorSessionDetail, CreatorSessionState, ImageMediaType, ImageRole,
-    LocalService, MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT, PendingReviewState,
-    ProjectRegistration,
+    CreatorDecisionRequest, CreatorGenerationNote, CreatorSessionDetail, CreatorSessionState,
+    ImageMediaType, ImageRole, LocalService, MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT,
+    PendingReviewState, ProjectRegistration,
 };
 use synapse_sqlite::{RefUpdate, ReflogMetadata};
 
@@ -666,6 +666,55 @@ fn process_restart_exposes_a_published_proposal_as_incomplete_without_reconstruc
         )
         .unwrap_err();
     assert_eq!(error.code(), "creator_review_state_lost");
+}
+
+#[test]
+fn restarted_incomplete_page_read_returns_the_generation_note_its_proposal_recorded() {
+    let temporary = TempDirectory::new();
+    let repository = temporary.directory("repository");
+    let note = CreatorGenerationNote {
+        tool: "Declared tool".into(),
+        model: "Declared model".into(),
+        prompt: "Keep the evening light".into(),
+        intent: "Compare the outline".into(),
+    };
+    let initial_service = service(&repository);
+    let mut noted = begin_request(&temporary, "noted-session");
+    noted.generation_note = Some(note.clone());
+    initial_service
+        .begin_creator_session("project", "server-instance-before-restart", noted)
+        .unwrap();
+    initial_service
+        .begin_creator_session(
+            "project",
+            "server-instance-before-restart",
+            begin_request(&temporary, "plain-session"),
+        )
+        .unwrap();
+    drop(initial_service);
+
+    let restarted = service(&repository);
+    let (detail, diagnostic, recorded) = restarted
+        .get_creator_session_with_diagnostic("project", "noted-session")
+        .unwrap();
+    assert!(matches!(detail, CreatorSessionDetail::Incomplete(_)));
+    assert!(diagnostic.is_some());
+    let recorded = recorded.expect("a verified interrupted proposal is read for display");
+    assert!(!recorded.unavailable);
+    assert_eq!(recorded.generation_note.as_ref(), Some(&note));
+    // The re-review confirmation shows the same recorded note.
+    let preview = restarted
+        .prepare_creator_reuse_source("project", "noted-session", "server-instance-after-restart")
+        .unwrap();
+    assert_eq!(preview.source_generation_note.as_ref(), Some(&note));
+
+    // A proposal recorded without a note still reads as having none.
+    let (_, _, plain) = restarted
+        .get_creator_session_with_diagnostic("project", "plain-session")
+        .unwrap();
+    let plain = plain.expect("a verified interrupted proposal is read for display");
+    assert!(!plain.unavailable);
+    assert_eq!(plain.generation_note, None);
 }
 
 #[test]

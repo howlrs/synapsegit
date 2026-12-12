@@ -521,6 +521,7 @@ message_section! {
         note_heading: "提案の生成メモ", "Proposal generation note";
         note_hint: "利用者が書き残した非公開のメモです。モデルが動いたことや、作者が誰かの証明ではありません。通常のアーカイブには含まれます。", "A private note written by the user. It does not prove that a model ran or who the author is. It is included in normal archives.";
         no_note: "生成メモなし", "No generation note";
+        note_unavailable: "生成メモを取得できませんでした。", "The generation note could not be loaded.";
         images_heading: "画像と出力", "Images and output";
         images_help: "画像は、確認済みのこのセッションの記録から読み込みます。", "The images are loaded from this session's verified record.";
         compare_open: "画像を拡大して比較", "Compare images at full size";

@@ -424,9 +424,11 @@ fn both_refs_with_a_non_decision_head_remain_incomplete() {
     assert!(!diagnostic.automatic_cleanup_supported);
     assert!(diagnostic.recommended_action.contains("Run fsck"));
 
-    let (page_detail, page_diagnostic) = service
+    let (page_detail, page_diagnostic, page_recorded) = service
         .get_creator_session_with_diagnostic("project", "incomplete-session")
         .unwrap();
+    // Without a verified reuse binding, nothing recorded is read for display.
+    assert_eq!(page_recorded, None);
     let CreatorSessionDetail::Incomplete(page_detail) = page_detail else {
         panic!("the aggregate read changed the incomplete state");
     };

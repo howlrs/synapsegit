@@ -77,6 +77,13 @@ milestone.
   keep those programs stopped, copy the files with `refs.sqlite3` first, then follow "If export says the repository is
   busy" in the Creator workflow, which says when `synapse fsck` may be run, how
   to check its result, and how to undo it. The error code is unchanged.
+- The localhost page of a session left incomplete by a restart shows the
+  generation note recorded with its proposal. It said "No generation note"
+  even when one was recorded, while the page for reviewing the same proposal
+  in a new session showed the note. Both pages now read it from the same
+  verified proposal. If the note cannot be read, the page says so instead of
+  claiming there is none. The JSON session API is unchanged; the note of an
+  interrupted proposal remains available from its re-review confirmation.
 
 ## [1.5.0] - 2026-11-07
 

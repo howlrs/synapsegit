@@ -4,7 +4,8 @@ use axum::response::{IntoResponse, Response};
 
 use crate::i18n::Messages;
 use crate::views::{
-    ArchiveView, ImageView, ProjectCardView, RefView, ReflogView, SessionSummaryView, TimelineView,
+    ArchiveView, ImageView, ProjectCardView, RefView, ReflogView, SessionPageView,
+    SessionSummaryView, TimelineView,
 };
 
 pub(crate) const APP_CSS: &str = include_str!("../assets/app.css");
@@ -91,6 +92,7 @@ pub(crate) struct SessionTemplate<'a> {
     pub(crate) creator_name: &'a str,
     pub(crate) decision_recorded_at: &'a crate::views::TimeView,
     pub(crate) generation_note: &'a str,
+    pub(crate) generation_note_unavailable: bool,
     pub(crate) source: Option<&'a synapse_local_service::CreatorSourceBinding>,
     pub(crate) reuse_source: Option<&'a synapse_local_service::CreatorReuseSourceBinding>,
     pub(crate) reuse_available: bool,
@@ -117,6 +119,72 @@ pub(crate) struct SessionTemplate<'a> {
     pub(crate) report_proposal_head: &'a str,
     pub(crate) report_decision_head: &'a str,
     pub(crate) derived_sessions: &'a [String],
+}
+
+impl<'a> SessionTemplate<'a> {
+    /// The one mapping from a session view to its page, shared by the handler
+    /// and the rendering tests.
+    pub(crate) fn from_view(
+        m: &'static Messages,
+        token: &'a str,
+        project_key: &'a str,
+        project_label: &'a str,
+        session: &'a str,
+        view: &'a SessionPageView,
+        derived_sessions: &'a [String],
+    ) -> Self {
+        Self {
+            m,
+            page_title: session,
+            token,
+            project_key,
+            project_label,
+            session,
+            complete: view.complete,
+            pending: view.pending,
+            show_evidence: view.show_evidence,
+            state_label: &view.state_label,
+            state_tone: &view.state_tone,
+            state_description: &view.state_description,
+            ai_output_source: &view.ai_output_source,
+            review_id: &view.review_id,
+            decision_url: &view.decision_url,
+            disposition: &view.disposition,
+            decision_outcome: &view.decision_outcome,
+            rationale: &view.rationale,
+            subject_label: &view.subject_label,
+            creator_name: &view.creator_name,
+            decision_recorded_at: &view.decision_recorded_at,
+            generation_note: &view.generation_note,
+            generation_note_unavailable: view.generation_note_unavailable,
+            source: view.source.as_ref(),
+            reuse_source: view.reuse_source.as_ref(),
+            reuse_available: view.reuse_available,
+            reuse_reference: view.reuse_reference.as_ref(),
+            annotations: &view.annotations,
+            annotations_json: &view.annotations_json,
+            annotations_unavailable: view.annotations_unavailable,
+            selected: &view.selected,
+            fsck_objects: view.fsck_objects,
+            images: &view.images,
+            has_comparison: view.has_comparison,
+            comparison_outcome: &view.comparison_outcome,
+            comparison_warning: &view.comparison_warning,
+            comparison_status: &view.comparison_status,
+            comparison_comparability: &view.comparison_comparability,
+            comparison_adapter: &view.comparison_adapter,
+            comparison_replay: &view.comparison_replay,
+            timeline: &view.timeline,
+            diagnostic: &view.diagnostic,
+            diagnostic_proposal_ref: &view.diagnostic_proposal_ref,
+            diagnostic_proposal_head: &view.diagnostic_proposal_head,
+            diagnostic_decision_ref: &view.diagnostic_decision_ref,
+            diagnostic_decision_head: &view.diagnostic_decision_head,
+            report_proposal_head: &view.report_proposal_head,
+            report_decision_head: &view.report_decision_head,
+            derived_sessions,
+        }
+    }
 }
 
 #[derive(Template)]

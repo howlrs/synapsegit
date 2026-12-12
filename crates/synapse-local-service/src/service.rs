@@ -1587,11 +1587,24 @@ impl LocalService {
 
     /// Build the session detail and, when incomplete, its structured
     /// diagnostic from one exact Ref snapshot for server-rendered views.
+    ///
+    /// For an incomplete session whose interrupted proposal was verified for
+    /// reuse, the third value is the text recorded with that proposal (its
+    /// generation note), read from the binding's pinned heads exactly as the
+    /// reuse confirmation reads it. It is display data for this page only and
+    /// is not part of the `/api/v1` session representation.
     pub fn get_creator_session_with_diagnostic(
         &self,
         project_key: &str,
         session: &str,
-    ) -> Result<(CreatorSessionDetail, Option<CreatorSessionDiagnostic>), ServiceError> {
+    ) -> Result<
+        (
+            CreatorSessionDetail,
+            Option<CreatorSessionDiagnostic>,
+            Option<CreatorReuseReferenceContext>,
+        ),
+        ServiceError,
+    > {
         if !is_slug(session) {
             return Err(ServiceError::session_not_found());
         }
@@ -1607,17 +1620,23 @@ impl LocalService {
             session,
             &ready_pending,
         )?;
-        let diagnostic = if matches!(&detail, CreatorSessionDetail::Incomplete(_)) {
-            Some(creator_session_diagnostic_from_snapshot_with_pending(
-                &repository,
-                &snapshot,
-                session,
-                &ready_pending,
-            )?)
+        let (diagnostic, recorded) = if let CreatorSessionDetail::Incomplete(incomplete) = &detail {
+            (
+                Some(creator_session_diagnostic_from_snapshot_with_pending(
+                    &repository,
+                    &snapshot,
+                    session,
+                    &ready_pending,
+                )?),
+                incomplete
+                    .reuse_source
+                    .as_ref()
+                    .map(|binding| reuse_reference_context(&repository, binding)),
+            )
         } else {
-            None
+            (None, None)
         };
-        Ok((detail, diagnostic))
+        Ok((detail, diagnostic, recorded))
     }
 
     fn creator_session_from_snapshot(
@@ -2645,28 +2664,10 @@ fn pending_session(
     pending: ReadyPending,
 ) -> Result<PendingCreatorSession, ServiceError> {
     let receipt = pending.receipt;
-    let reuse_reference = receipt.reuse_source.as_ref().map(|binding| {
-        match creator_reuse_source_context_from_binding(repository, binding) {
-            Ok((deferred_rationale, generation_note, annotations)) => {
-                CreatorReuseReferenceContext {
-                    kind: binding.kind.clone(),
-                    unavailable: false,
-                    deferred_rationale,
-                    generation_note,
-                    annotations,
-                }
-            }
-            // Reference text is deliberately non-authoritative.  Surface an
-            // unavailable state instead of substituting current source Refs.
-            Err(_) => CreatorReuseReferenceContext {
-                kind: binding.kind.clone(),
-                unavailable: true,
-                deferred_rationale: None,
-                generation_note: None,
-                annotations: None,
-            },
-        }
-    });
+    let reuse_reference = receipt
+        .reuse_source
+        .as_ref()
+        .map(|binding| reuse_reference_context(repository, binding));
     Ok(PendingCreatorSession {
         state: PendingReviewState::PendingReview,
         snapshot: snapshot_context(snapshot, None),
@@ -2688,6 +2689,33 @@ fn pending_session(
         comparison: comparison_evidence(receipt.comparison),
         metadata_warnings: Vec::new(),
     })
+}
+
+/// Read the reference-only text recorded under a reuse binding's pinned heads,
+/// the same read the reuse confirmation uses. Current source Refs are never
+/// consulted.
+fn reuse_reference_context(
+    repository: &Repository,
+    binding: &synapse_creator::CreatorReuseSourceBinding,
+) -> CreatorReuseReferenceContext {
+    match creator_reuse_source_context_from_binding(repository, binding) {
+        Ok((deferred_rationale, generation_note, annotations)) => CreatorReuseReferenceContext {
+            kind: binding.kind.clone(),
+            unavailable: false,
+            deferred_rationale,
+            generation_note,
+            annotations,
+        },
+        // Reference text is deliberately non-authoritative.  Surface an
+        // unavailable state instead of substituting current source Refs.
+        Err(_) => CreatorReuseReferenceContext {
+            kind: binding.kind.clone(),
+            unavailable: true,
+            deferred_rationale: None,
+            generation_note: None,
+            annotations: None,
+        },
+    }
 }
 
 fn core_disposition(decision: CreatorDecision) -> CoreCreatorDisposition {
