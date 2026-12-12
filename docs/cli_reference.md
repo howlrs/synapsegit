@@ -135,6 +135,11 @@ pathが意図した場所であればそれを渡し、そうでなければ入�
   `--session <id>`を指定しても、このrepository-wide discovery boundは緩和しない。
 - `--session <id>`は一sessionだけを選ぶ。省略時はboundedに発見したcomplete sessionを対象にし、
   incomplete sessionはcomplete storyへ昇格させず状態だけを記録する。
+- `--session`にincomplete session（例: `synapse serve`の停止時にレビュー待ちだったsession）を指定しても
+  exit 0で、`sessions=0`・`incomplete_sessions=1`のbundleを作る。`story.md`の`decision present: true`
+  （日本語rendererでは`decisionあり`）は、review開始時に作られるDecision Refが存在することだけを示し、
+  人の判断が記録されたことは示さない。この文言はfrozen rendererの一部で変更できない。判断を公開するには、
+  先に判断を記録してから再exportする（[Incomplete sessions](./publication_bundle.md#incomplete-sessions)）。
 - target省略時は`--target synapse`。`--synapse`はそのaliasである。
 - `--github`は`--target github`のaliasで、localの`target/README.md`等を作るだけである。
   GitHubへのupload、Git command、API call、network requestは行わない。
