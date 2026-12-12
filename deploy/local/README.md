@@ -107,13 +107,22 @@ required for write and maintenance POST actions because unsafe API requests
 require the process-local custom token header; server-rendered read and
 diagnostics views remain available without it.
 
+Send JSON objects for Human Decision, session reuse, staged Inbox review,
+`fsck`, archive export and restore, and presentation sidecar requests. The
+localhost API rejects positional arrays with HTTP 400 `local_request_denied`,
+the same error returned for malformed request JSON.
+
 ![SynapseGit Localのproject dashboard。creator sessions、Refs、最近のreflogを表示](../../docs/assets/synapse-local/project-dashboard.png)
 
 *Project dashboard — one localhost processで、creator session、現在のRefs、最近のreflogを確認する画面です。Public serviceやGCP CLI smokeの画面ではありません。*
 
-セッション一覧は未検証の概要として、Ref更新順で最大200件を表示します。各表示行はCommit、Tree、actor、Subject、import Activity、decision feedbackまで最大6個の構造化CAS readで補足し、full fsckやprojectionは行いません。別途、概要カードの件数集計は探索対象の各セッションで最大1個のheadを読み、派生先リンクは最大3個を読みます。探索上限は既存の50,000セッションで、壊れたheadは他の概要行を妨げません。状態または判断で絞り込め、Subject、判断、time basis、派生元を一覧で確認できます。日時はfeedbackの`recorded_at`を優先し、無い場合だけCommitの`authored_at`をfallbackとして明示します。取得できない概要は推測で補わず「取得できません」と表示します。詳細画面は通常の検証済みreportを再構築します。派生元のセッション画面には、表示上限にかかわらず未検証の全派生先リンクがあります。JavaScriptが無効でも一覧とメンテナンス説明は読めますが、取り込みと保守操作には同一processのtokenを付けるJavaScriptが必要です。
+セッション一覧は未検証の概要として、Ref更新順で最大200件を表示します。各表示行はCommit、Tree、actor、Subject、import Activity、decision feedbackまで最大6個の構造化CAS readで補足し、full fsckやprojectionは行いません。別途、概要カードの件数集計は探索対象の各セッションで最大1個のheadを読み、派生先リンクは最大3個を読みます。探索上限は既存の50,000セッションで、壊れたheadは他の概要行を妨げません。状態または判断で絞り込め、Subject、判断、time basis、派生元を一覧で確認できます。日時はfeedbackの`recorded_at`を優先し、無い場合だけCommitの`authored_at`をfallbackとして明示します。取得できない概要は推測で補わず「取得できません」と表示します。レビュー待ちのセッションには判断と記録日時がまだ無いため、状態だけを示し、記録日時は「—」と表示します。詳細画面は通常の検証済みreportを再構築します。派生元のセッション画面には、表示上限にかかわらず未検証の全派生先リンクがあります。JavaScriptが無効でも一覧とメンテナンス説明は読めますが、取り込みと保守操作には同一processのtokenを付けるJavaScriptが必要です。
 
 一覧の上限外にあるsessionは、**名前でセッションを開く**へ完全一致の名前を入力して開けます。名前は大文字小文字を区別し、小文字で始まる1〜64文字の小文字英数字とハイフンだけを使います。これは検索や一覧の拡張ではありません。存在しない名前は既存のsession-not-found errorになります。JavaScriptを無効にすると一覧は読めますが、この操作は使えません。
+
+v1.5.0より後のリリースでは、セッション画面から`/projects/{projectKey}/creator-sessions/{session}/candidates`の候補比較ページを開けます。開いたセッションのheadのTreeが記録するOriginal／CurrentのBlob OIDと同じ値を記録したセッションを、未検証の概要としてまとめ、共通のOriginal／Currentと各候補のAI outputを並べます。比べるのはセッション一覧と同じ最大200件の表示行だけで、各行はCommitとTreeの最大2個の構造化CAS readで比べます。表示する候補は開いたセッションを先頭に最大6件で、それらだけに一覧と同じ最大6個のreadで概要を加えます。共通のOriginal／Currentは候補と同じ一覧に同じ大きさで並べ、6件を超えた一致は追加のreadなしで名前とリンクだけを示します。開いたセッションが200件の外にあっても先頭に表示し、200件を超えるprojectではその旨を表示します。画像は既存の認証付き画像endpointで各セッションの検証済みの記録から読み、表示位置に近づいたときだけ要求します（共通の2枚と最大6枚）。各要求はproject単位の同時2件の上限に従い、失敗はその画像の欄に表示し、どの画像かを添えて支援技術へ通知します（成功した読み込みは通知しません）。このページは記録を変更せず、候補を自動で選ばず、判断は各セッション画面で行います。新しい`/api/v1` endpointはありません。project名はstartup catalogから取り、project全体の集計は読みません。CommitとTreeを読む前にOIDの種類を確かめ、Blobなど別の種類を指すものは読まずに対象外とします。開いたセッションのOriginal／Currentを読み取れない場合は候補をまとめず、画像も要求せずに警告だけを表示します。セッション画面の比較リンクの件数は同じ比較だけで数え（候補の概要は読みません。セッション画面を開くたびに、比べる最大200行のCommitとTreeと開いたセッションの2個、合わせて最大402個のobjectを追加で読みます）、6件を超える場合は「N件中6件を表示」と示し、読み取りに失敗した場合はリンクを出さずに検証済みの詳細だけを表示します。
+
+既知の制限: 各画像の要求は、セッション画面と同じくrepository全体の検証済みreadを行います。そのため、repository内のどこかに損傷があると、この画面の画像はすべて表示できません（セッション画面も同様に開けません）。復旧には`synapse repair`を使います。検証をセッション単位の範囲に絞るかどうかは別の設計課題です。
 
 ## Build and start
 
@@ -158,6 +167,37 @@ URL in a browser. Press Ctrl-C in the terminal to stop it. The browser session
 token is generated in memory and injected into the served application; it is
 not printed in the URL or accepted as a query parameter.
 
+On Linux and macOS, closing the terminal (SIGHUP) or SIGTERM, which
+`kill PID`, service managers, and test harnesses send, stops it the same way
+as Ctrl-C. It stops accepting connections and waits up to 10 seconds for open
+requests. A second Ctrl-C, SIGTERM, or SIGHUP ends that wait, but repository
+work that has already started always finishes first; the server prints a line
+while it waits for either. A review still waiting for a decision stays
+incomplete with its proposal saved, as on any restart, and the server prints
+how many there were: after restarting, open each such session and choose
+**この提案を新しいセッションでレビューする** (Review this proposal in a new
+session). The repository is closed, so no `refs.sqlite3-wal` or
+`refs.sqlite3-shm` remains. A stop
+requested while the server is starting takes effect once it has started.
+
+SIGHUP is a stop request even when the server was started with `nohup`, so
+closing the terminal also stops a server started as `nohup synapse serve … &`.
+To keep it running after the terminal closes, run it inside `tmux` or
+`screen`, start it with `setsid` on Linux, or run it under a service manager.
+
+`kill -9` (SIGKILL), a crash, or a power loss cannot close the repository, and
+`synapse present export` then refuses it with `read_only_source_busy`. Do not
+delete those files: they can hold committed Ref updates, such as a review's
+proposal. When they were left by this repository's own process, keep every
+program that uses the repository's database stopped (SynapseGit processes, any
+SQLite tool, and a service manager that could restart the server) through the
+copy, the `fsck`, and any undo. Copy `refs.sqlite3` with every
+`refs.sqlite3-*` file to a safe place, then follow
+[If export says the repository is busy](../../docs/creator_workflow.en.md#if-export-says-the-repository-is-busy)
+to run `synapse fsck <repo>` and check its result. If they came from copying
+or restoring files by hand, do not run `fsck`; the same section says what to
+do instead.
+
 `--project KEY=PATH` may be repeated. Keys must match
 `[a-z][a-z0-9-]{0,63}`; duplicate keys and duplicate canonical paths are
 rejected. `--label KEY=LABEL` is optional. The default port is `8787`; select a
@@ -170,6 +210,31 @@ OS-selected development port.
   --project "restoration=$HOME/SynapseGit/restoration" \
   --port 8788
 ```
+
+In builds newer than v1.5.0, `--open` opens the printed origin in the default
+browser once the server is listening. The process looks for `open` on macOS or
+`xdg-open` on Linux only in the absolute directories listed in `PATH`; empty
+and relative entries, which would mean the folder the server was started from,
+are skipped. It starts the opener directly, without a shell, with the origin as
+its only argument; the session token is never passed. The opener runs in its
+own process group, so Ctrl-C in the terminal stops the server without
+interrupting a browser that the opener started, and the server does not wait
+for the opener before serving. If the opener is missing or exits with an error,
+the process prints `Could not open a browser; open <origin> yourself.` and
+keeps serving. On other platforms `--open` always prints that line.
+
+Starting with no `--project`, `--label`, or `--import-root` (for example, just
+`synapse serve` or `synapse-local`) starts no server. In builds newer than
+v1.5.0 it prints, on stderr, what the application is for, that the project
+folder must exist and that an empty folder becomes a new project, an example
+command with `$HOME` left unexpanded that also sets `--archive-root` and
+`--open`, that `--archive-root` (an existing folder outside the project folder)
+turns on backup export and restore on the Maintenance (管理) tab, that the
+same command is needed on every start, how to add `--label`, and `--help` for
+all options. The exit status stays 1, so scripts and AI agents can
+still tell that no server started. A `--label` or `--import-root` without its
+`--project` keeps the one-line error
+`at least one --project key=path registration is required`.
 
 ### Record and revisit a Human Decision (v0.8.0)
 
@@ -246,6 +311,35 @@ Replacing or clearing a file, resetting the form, or leaving the page releases
 its preview URL. This preflight UI requires JavaScript and is included in the
 tagged v1.5.0 binary.
 
+### Suggested session and archive names
+
+In releases after v1.5.0, the Import form's session name and the Archive
+export form's archive name start with a suggested name that you can change.
+The session name is `session-YYYY-MM-DD-N` with the smallest `N` from 1 that
+no creator-session Ref in the project uses. The archive name is
+`<project key>-YYYY-MM-DD`, then `-2`, `-3`, and so on while an entry with that
+name exists directly under the archive root. A long project key is shortened,
+without a trailing hyphen, so the name fits 64 characters.
+
+The date is this device's date. The server never reads a date from the
+browser. It prepares one suggestion for each of yesterday, today, and tomorrow
+in UTC, which covers every time zone, and the page uses the one for the
+device's date while the field still holds the server's suggestion. If the
+device's date is none of those three, the field keeps the suggestion for
+today's UTC date. Session suggestions come from the Ref snapshot the page
+already reads. Archive suggestions only check whether each name exists, trying
+up to 100 names per date (300 in all). If every name for the device's date
+is taken, or the archive root cannot be checked, the field is empty and the
+hint is hidden.
+
+A suggestion is computed when the page loads and reserves nothing. If you type
+the name of a session in the project's session list (up to 200), the form says
+so and does not send it. The server still refuses a session or archive name
+that is already in use when you submit, and a taken archive name is reported
+as such in the form. The restore form's archive name stays empty; copy it from
+the Archives list. The derive and re-review forms and the Inbox session field
+are unchanged.
+
 ### Inspect image details before deciding (v0.8.1)
 
 ![Current and AI output in the actual localhost image comparison dialog](../../docs/assets/synapse-local/image-comparison.png)
@@ -282,7 +376,7 @@ dialog is included in the v1.5.0 tagged binary.
 
 ### Review an interrupted or deferred proposal again
 
-After a restart, an incomplete session whose recorded proposal can be verified shows its three images read-only and offers **この提案を新しいセッションでレビューする**. A complete `Defer` instead offers **保留した提案を改めて判断する**. Both routes open a confirmation page with the fixed source heads and make a fresh session from the recorded images; neither resumes or changes the source decision. A changed source is rejected at creation time. The private relationship survives archive export and restore, but public profile v1 export and the sidecar form refuse these sessions.
+After a restart, an incomplete session whose recorded proposal can be verified shows its three images and the generation note recorded with the proposal read-only, and offers **この提案を新しいセッションでレビューする**. A complete `Defer` instead offers **保留した提案を改めて判断する**. Both routes open a confirmation page with the fixed source heads and make a fresh session from the recorded images; neither resumes or changes the source decision. A changed source is rejected at creation time. The private relationship survives archive export and restore, but public profile v1 export and the sidecar form refuse these sessions.
 
 ### Enable a project import inbox
 

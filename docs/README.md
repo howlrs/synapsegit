@@ -60,10 +60,15 @@ report／timeline／evidence／画像を閲覧できる。プロジェクトで�
 明示確認を伴うbackground `fsck`を実行できる。incomplete sessionではcurrent creator Ref／headと推奨actionを
 表示するが、resume、cleanup、history書換えは行わない。archive listはbounded read-only API／UI（`GET /archives`、
 `--archive-root`起動flag指定時のみ有効）としてtagged v0.6.0 binaryに含まれる。
+v1.5.0より新しいbuildでは、起動時の`--open`が表示したloopback originを既定のブラウザで開き、`--project`なしの起動は
+exit code 1のまま次の操作を案内する（[CLI reference](./cli_reference.md#synapse-serve-cli)）。
 一覧外のCreator sessionは、JavaScriptを有効にした**名前でセッションを開く**から、完全一致の名前で直接開ける。
 一覧は最大200件のままで、これは検索や追加の一覧表示ではない。名前は大文字小文字を区別する1〜64文字の
 strict slugで、小文字から始まり小文字英数字とハイフンだけを使う。存在しない名前は既存のsession-not-found errorに
 なり、JavaScriptを無効にした画面では一覧だけを読める。
+v1.5.0より後のリリースでは、同じOriginal／Currentを記録したセッションのAI outputを並べて見比べる読み取り専用の
+候補比較ページをセッション画面から開ける。まとめ方は未検証の概要で、セッション一覧と同じ最大200件だけを比べて
+最大6件を表示し、自動選択・既定の判断・記録の変更は行わない。判断は各セッションの検証済みの画面で行う。
 complete Creator sessionでは、**非公開の記録を保存（JSON）**を使える。操作時に既存の認証付き
 session detailを改めて取得・検証し、`{"state":"complete","report":{...}}`をそのまま保存する。
 pending／incompleteには表示せず、再取得した記録の検証に失敗した場合は保存しない。これは理由、`generation_note`、
@@ -94,8 +99,8 @@ creator PilotのidentityとAI outputはtrusted local integrationが供給し、�
 Start with the [sample request in the README](../README.md#get-started), or use the [request for your own images](./ai_agent_guide.md#what-you-can-tell-an-agent).
 
 1. [Creator workflow](./creator_workflow.en.md): generation notes, decision
-   pins, derived and fresh re-review sessions, Inbox, limits, and private
-   storage.
+   pins, derived and fresh re-review sessions, side-by-side candidate
+   comparison, Inbox, limits, and private storage.
 2. [Public-text workflow](./presentation_sidecar.en.md): author-supplied
    `presentation.toml` and the separate local bundle operation.
 3. [Privacy and trust summary](./security_model.en.md): what remains private
@@ -215,7 +220,7 @@ flowchart LR
 | private non-production GCP CLI packaging smoke（one-shot Cloud Run Job） | OCI build／Terraform／digest-pinned実行を検証済み、public endpoint／永続化なし | [GCP CLI smoke deployment](../deploy/gcp/README.md) |
 | deterministic Observation byte-identity baseline（ordered primary Blob OID、`partial`／`byte_identity_only`） | 実装済み / 意味解析対象外 | `synapse-observation`、Observation integration tests |
 | fixed-point Observation dataset、repeatable／calibrated capture、pixel-level registration／diff adapter | 未実装 | [Stage 0 Workstream C](./stage0_execution_plan.md#workstream-c-fixed-point-observation-pilot) |
-| localhost import preflight | v0.8.0でローカル画像プレビュー、サイズ・選択数表示、選択解除、UTF-8バイト数・上限feedback、送信中の入力固定を実装。選択だけでuploadせず、表示不能なファイルも既存契約で取り込める | [Localhost runbook](../deploy/local/README.md)、`scripts/browser/import-preview.spec.mjs` |
+| localhost import preflight | v0.8.0でローカル画像プレビュー、サイズ・選択数表示、選択解除、UTF-8バイト数・上限feedback、送信中の入力固定を実装。選択だけでuploadせず、表示不能なファイルも既存契約で取り込める。v1.5.0より後のリリースでは、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案し、使用中の名前はserverが拒否する | [Localhost runbook](../deploy/local/README.md)、`scripts/browser/import-preview.spec.mjs` |
 | AI proposal admission、exact capability、snapshot/output binding、transaction-time expiry／`stale_base` | library境界を実装済み / integration partial | `synapse-core::CreativeAiRuntime`、[Stage 0 Workstream D](./stage0_execution_plan.md#workstream-d-creator--creative-ai-value-slice) |
 | Creator private notes and derived candidates | v0.8.0 supports optional user-declared generation notes, image-bound Human decision pins, and new candidates that reuse a complete session’s exact Original/Current bytes with fixed private source lineage. Fresh identities and one-shot Human review remain required | [generation notes](../spec/application/creator-generation-note/v1/README.md), [decision pins](../spec/application/creator-decision-pins/v1/README.md), [source lineage](../spec/application/creator-source/v1/README.md) |
 | Creator public presentation sidecar | v0.8.0 provides empty public-text fields for one selected complete, non-derived session, validates the existing PresentationInput contract, and downloads presentation.toml. No private-text autofill, Core writes, bundle generation or remote publication; frozen publication v1 refuses derived sessions, including all-session export containing a complete derived session | [Sidecar workflow](./presentation_sidecar.md) |

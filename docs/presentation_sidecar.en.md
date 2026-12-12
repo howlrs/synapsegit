@@ -74,8 +74,14 @@ synapse present export SOURCE BUNDLE --session SESSION --presentation presentati
 synapse present preview BUNDLE
 ```
 
-`preview` verifies an existing bundle and prints its entry point. If it reports
-`read_only_source_busy`, stop writers and check the database checkpoint. A
+`preview` verifies an existing bundle and prints its entry point. If export
+reports `read_only_source_busy`, stop every SynapseGit process that uses the
+source. Do not delete a remaining `refs.sqlite3-wal`, `-shm`, or `-journal`.
+Only if the source's own process stopped abruptly, copy `refs.sqlite3` and
+every `refs.sqlite3-*` file first, then run `synapse fsck SOURCE` once and
+check the result. For how to check it, how to undo it, and what to do about
+files left by a hand-made copy, see
+[If export says the repository is busy](./creator_workflow.en.md#if-export-says-the-repository-is-busy). A
 complete derived session is refused, as is a whole-project export containing
 one. Existing public v1 bundles remain verifiable.
 

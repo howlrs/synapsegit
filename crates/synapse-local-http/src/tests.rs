@@ -3,7 +3,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 use synapse_creator::{
     CreatorBeginOptions, CreatorDisposition, CreatorRunOptions, begin_creator_session,
-    run_creator_session,
+    begin_creator_session_with_note, run_creator_session,
 };
 use synapse_local_service::{
     CommittedCreatorSession, CommittedState, CreatorDecision, CreatorDecisionReceipt,
@@ -24,18 +24,21 @@ use crate::app::{
     MAX_CONCURRENT_CREATOR_UPLOADS, build_with_identity, civil_date_from_unix_days,
     monotonic_operation_timestamp,
 };
+use crate::default_names::{
+    DatedSuggestions, MAX_ARCHIVE_NAME_PROBES, suggest_archive_name, suggest_session_name, utc_date,
+};
 use crate::handlers::{
-    MAX_DECISION_JSON_BYTES, decision_success_response, run_blocking_after_acquire,
-    valid_operation_id,
+    MAX_DECISION_JSON_BYTES, ReuseRequest, decision_success_response, parse_json_object,
+    run_blocking_after_acquire, valid_operation_id,
 };
 use crate::security::SecurityPolicy;
-use crate::staging::{MAX_CREATOR_FILE_BYTES, StagingDirectory};
+use crate::staging::{MAX_CREATOR_FILE_BYTES, StagingDirectory, is_session_slug};
 use crate::state::{
     AppState, BlockingGates, MAX_ACTIVE_OPERATIONS, MAX_BLOCKING_OPERATIONS,
     MAX_BLOCKING_OPERATIONS_PER_PROJECT, MAX_OPERATION_ENTRIES, OperationRegistry,
     OperationRegistryError,
 };
-use crate::templates::APP_JS;
+use crate::templates::{APP_ICON, APP_JS};
 
 static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
@@ -468,6 +471,14 @@ async fn project_page_keeps_valid_sessions_visible_when_a_decision_object_is_mis
 }
 
 fn test_app_with_incomplete() -> (TestDirectory, Router, IncompleteFixture) {
+    test_app_with_incomplete_note(None)
+}
+
+/// A proposal published by a process that stopped before review: the
+/// restarted service sees it as an incomplete session.
+fn test_app_with_incomplete_note(
+    note: Option<&synapse_creator::CreatorGenerationNote>,
+) -> (TestDirectory, Router, IncompleteFixture) {
     let directory = TestDirectory::new();
     let repository = directory.0.join("repository");
     fs::create_dir(&repository).unwrap();
@@ -477,15 +488,18 @@ fn test_app_with_incomplete() -> (TestDirectory, Router, IncompleteFixture) {
     fs::write(&original, b"\x89PNG\r\n\x1a\nincomplete-original").unwrap();
     fs::write(&current, b"\x89PNG\r\n\x1a\nincomplete-current").unwrap();
     fs::write(&ai_output, b"\x89PNG\r\n\x1a\nincomplete-ai-output").unwrap();
-    let pending = begin_creator_session(&CreatorBeginOptions {
-        repository: repository.clone(),
-        session: "incomplete-session".into(),
-        original_image: original,
-        current_image: current,
-        ai_output,
-        subject_label: "Incomplete HTTP fixture".into(),
-        creator_name: "Test creator".into(),
-    })
+    let pending = begin_creator_session_with_note(
+        &CreatorBeginOptions {
+            repository: repository.clone(),
+            session: "incomplete-session".into(),
+            original_image: original,
+            current_image: current,
+            ai_output,
+            subject_label: "Incomplete HTTP fixture".into(),
+            creator_name: "Test creator".into(),
+        },
+        note,
+    )
     .unwrap();
     let receipt = pending.receipt().clone();
     let fixture = IncompleteFixture {
@@ -530,10 +544,14 @@ fn multipart_body(boundary: &str, parts: &[(&str, &str, &[u8])]) -> Vec<u8> {
 }
 
 fn valid_creator_multipart(boundary: &str) -> Vec<u8> {
+    creator_multipart(boundary, "web-review")
+}
+
+fn creator_multipart(boundary: &str, session: &str) -> Vec<u8> {
     multipart_body(
         boundary,
         &[
-            ("session", "text/plain; charset=utf-8", b"web-review"),
+            ("session", "text/plain; charset=utf-8", session.as_bytes()),
             (
                 "subject_label",
                 "text/plain; charset=utf-8",
@@ -1119,6 +1137,9 @@ async fn incomplete_session_diagnostics_are_read_only_structured_and_rendered() 
     let page = std::str::from_utf8(&page).unwrap();
     assert!(page.contains("セッションは未完了です"), "{page}");
     assert!(page.contains("新しいセッションでレビューできます"));
+    // This proposal was recorded without a generation note.
+    assert!(page.contains("生成メモなし"));
+    assert!(!page.contains("data-generation-note"));
     assert!(!page.contains("引き継いだレビューは現在利用できません"));
     assert!(page.contains("data-synapse-comparison"));
     assert!(page.contains("data-synapse-compare-open"));
@@ -2037,7 +2058,7 @@ async fn decision_rejects_non_exact_content_type_unknown_fields_and_oversize_jso
 }
 
 #[tokio::test]
-async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
+async fn decision_rejects_positional_json_and_duplicate_fields_without_consuming_the_review() {
     let (_directory, app) = test_app();
     let boundary = "synapse-positional-pin-boundary";
     let begin = app
@@ -2067,29 +2088,44 @@ async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
         }],
     });
 
-    for annotations in [
-        serde_json::json!([
-            valid_annotations["format"].clone(),
-            valid_annotations["pins"].clone(),
-        ]),
+    // Valid JSON apart from the repeated key, so only duplicate-field
+    // rejection can refuse it.
+    let duplicate_disposition = format!(
+        r#"{{"review_id":{},"disposition":"defer","disposition":"adopt"}}"#,
+        serde_json::to_string(&review_id).unwrap()
+    );
+    assert!(serde_json::from_str::<serde_json::Value>(&duplicate_disposition).is_ok());
+    // Without the object check, Serde reads this array as a decision.
+    let positional_decision = serde_json::json!([null, review_id, "adopt", null]).to_string();
+    assert!(
+        serde_json::from_str::<synapse_local_service::CreatorDecisionRequest>(&positional_decision)
+            .is_ok()
+    );
+    for body in [
+        duplicate_disposition,
+        positional_decision,
         serde_json::json!({
-            "format": "synapsegit-creator-decision-pins-v1",
-            "pins": [["ai_output", ai_output_blob_oid.clone(), 123456, 654321, "Private pin"]]
-        }),
+            "review_id": review_id,
+            "disposition": "adopt",
+            "annotations": [valid_annotations["format"], valid_annotations["pins"]],
+        })
+        .to_string(),
+        serde_json::json!({
+            "review_id": review_id,
+            "disposition": "adopt",
+            "annotations": {
+                "format": "synapsegit-creator-decision-pins-v1",
+                "pins": [["ai_output", ai_output_blob_oid, 123456, 654321, "Private pin"]],
+            },
+        })
+        .to_string(),
     ] {
         let rejected = app
             .clone()
             .oneshot(unsafe_api_request(
                 decision_path,
                 "application/json",
-                Body::from(
-                    serde_json::to_vec(&serde_json::json!({
-                        "review_id": review_id.clone(),
-                        "disposition": "adopt",
-                        "annotations": annotations,
-                    }))
-                    .unwrap(),
-                ),
+                Body::from(body),
             ))
             .await
             .unwrap();
@@ -2140,6 +2176,105 @@ async fn decision_rejects_positional_pin_json_without_consuming_the_review() {
 }
 
 #[tokio::test]
+async fn other_json_write_requests_reject_positional_bodies() {
+    let (_directory, app) = test_app();
+    let maintenance_detail =
+        "The maintenance JSON is invalid or contains an unknown or duplicate field.";
+    // Each array must be one that Serde's derived deserializer would read
+    // positionally; otherwise the case would not test the object check.
+    fn reads<T: serde::de::DeserializeOwned>(body: &str) -> bool {
+        serde_json::from_str::<T>(body).is_ok()
+    }
+    for (path, body, detail, positional) in [
+        (
+            "/operations/fsck",
+            r#"["demo"]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ProjectConfirmation> as fn(&str) -> bool,
+        ),
+        (
+            "/archive-exports",
+            r#"["nightly","demo"]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ArchiveExportRequest>,
+        ),
+        (
+            "/archive-restores",
+            r#"["nightly","demo",true]"#,
+            maintenance_detail,
+            reads::<synapse_local_service::ArchiveRestoreRequest>,
+        ),
+        (
+            "/creator-sessions/render-session/reuse",
+            r#"["confirmation","reuse-check","Creator","Subject"]"#,
+            "The reuse request is invalid or contains unknown fields.",
+            reads::<ReuseRequest>,
+        ),
+        (
+            "/import-inbox/stages/test-stage/creator-sessions",
+            r#"["inbox-check","Subject","Creator",null]"#,
+            "The staged import JSON is invalid or contains an unknown or duplicate field.",
+            reads::<synapse_local_service::BeginStagedImportInboxRequest>,
+        ),
+        (
+            "/presentation-sidecars",
+            r#"["render-session",null,null,null,null,null,null,null,null,null]"#,
+            "The presentation JSON is invalid or contains an unknown or duplicate field.",
+            reads::<synapse_local_service::PresentationSidecarRequest>,
+        ),
+    ] {
+        assert!(positional(body), "{path} fixture is not a positional body");
+        let response = app
+            .clone()
+            .oneshot(unsafe_api_request(
+                &format!("/api/v1/projects/demo{path}"),
+                "application/json",
+                Body::from(body),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        let problem: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap())
+                .unwrap();
+        assert_eq!(problem["code"], "local_request_denied", "{path}");
+        assert_eq!(problem["detail"], detail, "{path}");
+    }
+}
+
+#[test]
+fn json_request_bodies_must_be_objects_after_json_whitespace() {
+    #[derive(Debug, serde::Deserialize, PartialEq)]
+    #[serde(deny_unknown_fields)]
+    struct Probe {
+        name: String,
+    }
+    assert_eq!(
+        parse_json_object::<Probe>(b" \t\r\n{\"name\":\"a\"}").unwrap(),
+        Probe { name: "a".into() }
+    );
+    for body in [
+        &b"[\"a\"]"[..],
+        b" [\"a\"]",
+        b"null",
+        b"\"a\"",
+        b"1",
+        b"true",
+        b"",
+        b"   ",
+        b"{\"name\":\"a\",\"name\":\"b\"}",
+        b"{\"name\":\"a\",\"extra\":1}",
+        b"{\"name\":\"a\"} {}",
+    ] {
+        assert!(
+            parse_json_object::<Probe>(body).is_err(),
+            "{:?}",
+            String::from_utf8_lossy(body)
+        );
+    }
+}
+
+#[tokio::test]
 async fn bootstrap_is_non_cacheable_and_contains_only_the_process_token() {
     let (_directory, app) = test_app();
     let response = app
@@ -2158,6 +2293,63 @@ async fn bootstrap_is_non_cacheable_and_contains_only_the_process_token() {
     let html = std::str::from_utf8(&body).unwrap();
     assert!(html.contains(&"a".repeat(64)));
     assert!(!html.contains("repository_path"));
+}
+
+#[tokio::test]
+async fn pages_link_the_project_icon_and_it_is_served_as_a_static_svg() {
+    let (_directory, app) = test_app();
+    let page = app
+        .clone()
+        .oneshot(request("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let html = to_bytes(page.into_body(), 2 * 1024 * 1024).await.unwrap();
+    let html = std::str::from_utf8(&html).unwrap();
+    assert!(html.contains(r#"<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">"#));
+    assert!(html.contains(r#"<img class="brand__mark" src="/assets/icon.svg" alt="""#));
+
+    let response = app
+        .oneshot(request("/assets/icon.svg").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get(CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        response.headers().get(header::CACHE_CONTROL).unwrap(),
+        "public, max-age=0, must-revalidate"
+    );
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    let body = to_bytes(response.into_body(), 64 * 1024).await.unwrap();
+    assert_eq!(body, APP_ICON.as_bytes());
+    // A static mark: nothing in it may load, run, or reference anything else.
+    for forbidden in [
+        "<script",
+        "href",
+        "url(",
+        "<style",
+        "<foreignObject",
+        "<image",
+    ] {
+        assert!(!APP_ICON.contains(forbidden), "icon contains {forbidden}");
+    }
+}
+
+#[test]
+fn embedded_icon_matches_the_documented_brand_master() {
+    let master =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/assets/brand/synapsegit-icon.svg");
+    assert_eq!(
+        fs::read(&master).unwrap(),
+        APP_ICON.as_bytes(),
+        "crates/synapse-local-http/assets/icon.svg must be a byte-identical copy of {}",
+        master.display()
+    );
 }
 
 #[tokio::test]
@@ -3580,6 +3772,168 @@ async fn generation_tool_and_model_stay_outside_the_collapsed_prompt_and_intent(
 }
 
 #[tokio::test]
+async fn interrupted_session_page_shows_the_generation_note_its_proposal_recorded() {
+    let note = synapse_creator::CreatorGenerationNote {
+        tool: "Interrupted tool".into(),
+        model: "Interrupted model".into(),
+        prompt: "Keep the evening light".into(),
+        intent: "Compare the outline".into(),
+    };
+    let (_directory, app, _) = test_app_with_incomplete_note(Some(&note));
+    for (cookie, incomplete, no_note) in [
+        (
+            "synapse_local_lang=ja",
+            "セッションは未完了です",
+            "生成メモなし",
+        ),
+        (
+            "synapse_local_lang=en",
+            "This session is incomplete",
+            "No generation note",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                request("/projects/demo/creator-sessions/incomplete-session")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        let page = std::str::from_utf8(&body).unwrap();
+        assert!(page.contains(incomplete), "{cookie}");
+        assert!(page.contains("data-generation-note"), "{cookie}");
+        for value in [
+            "Interrupted tool",
+            "Interrupted model",
+            "Keep the evening light",
+            "Compare the outline",
+        ] {
+            assert!(page.contains(value), "{cookie}: {value}");
+        }
+        assert!(!page.contains(no_note), "{cookie}");
+    }
+
+    // The note stays out of the JSON session API, whose shape is unchanged.
+    let api = app
+        .clone()
+        .oneshot(
+            request("/api/v1/projects/demo/creator-sessions/incomplete-session")
+                .header("x-synapse-local-token", "a".repeat(64))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(api.status(), StatusCode::OK);
+    let api = to_bytes(api.into_body(), 64 * 1024).await.unwrap();
+    let api = std::str::from_utf8(&api).unwrap();
+    assert!(api.contains(r#""state":"incomplete""#), "{api}");
+    for value in [
+        "Interrupted tool",
+        "Interrupted model",
+        "Keep the evening light",
+        "Compare the outline",
+        "generation_note",
+    ] {
+        assert!(!api.contains(value), "{value}");
+    }
+
+    // The re-review confirmation reads the same record and shows the same note.
+    let reuse = app
+        .oneshot(
+            request("/projects/demo/creator-sessions/incomplete-session/reuse")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reuse.status(), StatusCode::OK);
+    let reuse = to_bytes(reuse.into_body(), 4 * 1024 * 1024).await.unwrap();
+    assert!(
+        std::str::from_utf8(&reuse)
+            .unwrap()
+            .contains("Keep the evening light")
+    );
+}
+
+#[test]
+fn incomplete_page_says_no_note_only_after_reading_the_recorded_proposal() {
+    use askama::Template as _;
+
+    let read = |unavailable| synapse_local_service::CreatorReuseReferenceContext {
+        kind: "interrupted_pending".into(),
+        unavailable,
+        deferred_rationale: None,
+        generation_note: None,
+        annotations: None,
+    };
+    for locale in crate::i18n::Locale::ALL {
+        let m = locale.messages();
+        let (no_note, could_not_load) = if locale.is_ja() {
+            ("生成メモなし", "生成メモを取得できませんでした。")
+        } else {
+            (
+                "No generation note",
+                "The generation note could not be loaded.",
+            )
+        };
+        // A failed read and a missing read are both unknown, never "no note".
+        // Only a completed read that found nothing may say so.
+        for (recorded, expected, absent) in [
+            (Some(read(true)), could_not_load, no_note),
+            (None, could_not_load, no_note),
+            (Some(read(false)), no_note, could_not_load),
+        ] {
+            let detail = synapse_local_service::CreatorSessionDetail::Incomplete(Box::new(
+                synapse_local_service::IncompleteCreatorSession {
+                    state: synapse_local_service::IncompleteState::Incomplete,
+                    snapshot: synapse_local_service::SnapshotContext {
+                        watermark: "sha256:00".into(),
+                        ref_count: 2,
+                        projection_source_fingerprint: None,
+                    },
+                    session: "interrupted".into(),
+                    recovery_supported: true,
+                    reuse_source: None,
+                    diagnostic: String::new(),
+                },
+            ));
+            let case = format!("{}: {recorded:?}", locale.code());
+            let view = crate::views::SessionPageView::new(
+                m,
+                "demo",
+                "interrupted",
+                detail,
+                None,
+                recorded,
+            );
+            let html = crate::templates::SessionTemplate::from_view(
+                m,
+                "token",
+                "demo",
+                "Demo",
+                "interrupted",
+                &view,
+                &[],
+            )
+            .render()
+            .unwrap();
+            assert!(html.contains("generation-note-heading"), "{case}");
+            assert!(html.contains(expected), "{case}");
+            assert!(!html.contains(absent), "{case}");
+            assert!(!html.contains("data-generation-note"), "{case}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn incomplete_session_keeps_refs_and_heads_under_technical_details() {
     let (_directory, app, fixture) = test_app_with_incomplete();
     let response = app
@@ -3605,4 +3959,1001 @@ async fn incomplete_session_keeps_refs_and_heads_under_technical_details() {
     }
     assert!(visible.contains("記録を自動で書き換えたり削除したりはしません。"));
     assert!(visible.contains("自動再開"));
+}
+
+#[test]
+fn default_name_dates_use_the_utc_calendar_day() {
+    let at = |seconds| utc_date(UNIX_EPOCH + Duration::from_secs(seconds));
+    assert_eq!(at(0).as_deref(), Some("1970-01-01"));
+    assert_eq!(at(951_825_600).as_deref(), Some("2000-02-29"));
+    assert_eq!(at(1_797_119_999).as_deref(), Some("2026-12-12"));
+    assert_eq!(at(1_797_120_000).as_deref(), Some("2026-12-13"));
+    assert_eq!(at(253_402_300_799).as_deref(), Some("9999-12-31"));
+    assert_eq!(at(253_402_300_800), None);
+}
+
+#[test]
+fn suggested_session_names_skip_every_used_name() {
+    let date = "2026-12-12";
+    assert_eq!(
+        suggest_session_name(date, &BTreeSet::new()).as_deref(),
+        Some("session-2026-12-12-1")
+    );
+    let used = BTreeSet::from([
+        "session-2026-12-12-1",
+        "session-2026-12-12-3",
+        "session-2026-12-11-2",
+    ]);
+    assert_eq!(
+        suggest_session_name(date, &used).as_deref(),
+        Some("session-2026-12-12-2")
+    );
+    // More used names than the 200-row session list still yield a free name.
+    let used = (1..=250)
+        .map(|sequence| format!("session-{date}-{sequence}"))
+        .collect::<Vec<_>>();
+    let used = used.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    assert_eq!(
+        suggest_session_name(date, &used).as_deref(),
+        Some("session-2026-12-12-251")
+    );
+}
+
+#[test]
+fn suggested_archive_names_skip_existing_archives_and_fit_long_project_keys() {
+    let date = "2026-12-12";
+    let suggest = |key: &str, existing: &[&str]| {
+        suggest_archive_name::<()>(key, date, |name| Ok(!existing.contains(&name))).unwrap()
+    };
+    assert_eq!(suggest("demo", &[]).as_deref(), Some("demo-2026-12-12"));
+    assert_eq!(
+        suggest("demo", &["demo-2026-12-12"]).as_deref(),
+        Some("demo-2026-12-12-2")
+    );
+    assert_eq!(
+        suggest("demo", &["demo-2026-12-12", "demo-2026-12-12-2"]).as_deref(),
+        Some("demo-2026-12-12-3")
+    );
+
+    // The longest project key is shortened to make room for the date, and a
+    // hyphen left at the cut is dropped instead of doubled.
+    let long_key = format!("{}-{}", "a".repeat(52), "b".repeat(11));
+    assert_eq!(long_key.len(), 64);
+    let first = suggest(&long_key, &[]).unwrap();
+    assert_eq!(first, format!("{}-2026-12-12", "a".repeat(52)));
+    let second = suggest(&long_key, &[first.as_str()]).unwrap();
+    assert!(second.ends_with("-2026-12-12-2"), "{second}");
+    for name in [&first, &second] {
+        assert!(is_session_slug(name), "{name}");
+        assert!(!name.contains("--"), "{name}");
+    }
+
+    let mut probes = 0;
+    assert_eq!(
+        suggest_archive_name::<()>("demo", date, |_| {
+            probes += 1;
+            Ok(false)
+        }),
+        Ok(None)
+    );
+    assert_eq!(probes, MAX_ARCHIVE_NAME_PROBES);
+    assert_eq!(
+        suggest_archive_name("demo", date, |_| Err("storage_error")),
+        Err("storage_error")
+    );
+}
+
+/// The value of attribute `name` on the `<input>` whose start tag contains
+/// `marker`, with the HTML escapes used by the templates undone.
+fn input_attribute(html: &str, marker: &str, name: &str) -> Option<String> {
+    let at = html.find(marker)?;
+    let start = html[..at].rfind("<input")?;
+    let tag = &html[start..start + html[start..].find('>')?];
+    let value = tag
+        .split(&format!(" {name}=\""))
+        .nth(1)?
+        .split('"')
+        .next()?;
+    Some(
+        value
+            .replace("&quot;", "\"")
+            .replace("&#34;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&"),
+    )
+}
+
+fn input_value(html: &str, marker: &str) -> Option<String> {
+    input_attribute(html, marker, "value")
+}
+
+/// The dated suggestions the page script chooses from.
+fn defaults_by_date(html: &str, marker: &str) -> BTreeMap<String, Option<String>> {
+    let json = input_attribute(html, marker, "data-defaults-by-date").unwrap();
+    if json.is_empty() {
+        return BTreeMap::new();
+    }
+    serde_json::from_str(&json).unwrap()
+}
+
+/// Yesterday, today, and tomorrow as UTC dates.
+fn utc_dates_around_today() -> Vec<String> {
+    let now = std::time::SystemTime::now();
+    let day = Duration::from_secs(86_400);
+    [now - day, now, now + day]
+        .into_iter()
+        .map(|time| utc_date(time).unwrap())
+        .collect()
+}
+
+async fn ok_page_html(app: &Router, path: &str, cookie: Option<&str>) -> String {
+    let mut builder = request(path);
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+const SESSION_INPUT: &str = "id=\"creator-session\"";
+const ARCHIVE_INPUT: &str = "id=\"archive-export-name\"";
+const JA_DEFAULT_HINT: &str = "提案された名前は、この端末の日付をもとに作られ、このページを開いた時点で使われていなかった名前です。変更できます。";
+const EN_DEFAULT_HINT: &str = "The suggested name uses this device&#39;s date and was unused when this page loaded. You can change it.";
+
+#[test]
+fn dated_suggestions_cover_the_utc_days_around_now() {
+    // 2026-12-12T12:00:00Z
+    let now = UNIX_EPOCH + Duration::from_secs(1_797_076_800);
+    let suggestions = DatedSuggestions::around(now, |date| {
+        Ok::<_, ()>(suggest_session_name(
+            date,
+            &BTreeSet::from(["session-2026-12-12-1"]),
+        ))
+    })
+    .unwrap();
+    assert_eq!(suggestions.value, "session-2026-12-12-2");
+    assert_eq!(
+        suggestions.by_date,
+        BTreeMap::from([
+            (
+                "2026-12-11".to_owned(),
+                Some("session-2026-12-11-1".to_owned())
+            ),
+            (
+                "2026-12-12".to_owned(),
+                Some("session-2026-12-12-2".to_owned())
+            ),
+            (
+                "2026-12-13".to_owned(),
+                Some("session-2026-12-13-1".to_owned())
+            ),
+        ])
+    );
+    assert_eq!(
+        suggestions.by_date_json(),
+        r#"{"2026-12-11":"session-2026-12-11-1","2026-12-12":"session-2026-12-12-2","2026-12-13":"session-2026-12-13-1"}"#
+    );
+
+    // A date whose names are all taken stays in the map as null, so the page
+    // can tell it from a date outside these three days.
+    let partial = DatedSuggestions::around(now, |date| {
+        Ok::<_, ()>((date != "2026-12-12").then(|| format!("demo-{date}")))
+    })
+    .unwrap();
+    assert_eq!(partial.value, "");
+    assert_eq!(
+        partial.by_date_json(),
+        r#"{"2026-12-11":"demo-2026-12-11","2026-12-12":null,"2026-12-13":"demo-2026-12-13"}"#
+    );
+    assert!(DatedSuggestions::around(now, |_| Err::<Option<String>, _>("storage_error")).is_err());
+    assert_eq!(DatedSuggestions::default().by_date_json(), "");
+}
+
+#[tokio::test]
+async fn import_form_suggests_an_unused_session_name_that_can_be_submitted_unchanged() {
+    let (_directory, app) = test_app();
+    let dates = utc_dates_around_today();
+    let date = dates[1].clone();
+
+    let empty = ok_page_html(&app, "/projects/demo/import", None).await;
+    let first = input_value(&empty, SESSION_INPUT).unwrap();
+    assert!(empty.contains("data-listed-sessions=\"\""));
+    assert!(empty.contains(JA_DEFAULT_HINT));
+    assert!(empty.contains("creator-session-default-hint creator-session-exists"));
+    assert!(!empty.contains("first-review"));
+    let by_date = defaults_by_date(&empty, SESSION_INPUT);
+
+    let boundary = "synapse-default-session-boundary";
+    let upload = |session: String| {
+        let app = app.clone();
+        async move {
+            app.oneshot(unsafe_api_request(
+                "/api/v1/projects/demo/creator-sessions",
+                format!("multipart/form-data; boundary={boundary}"),
+                Body::from(creator_multipart(boundary, &session)),
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let created = upload(first.clone()).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let next = ok_page_html(&app, "/projects/demo/import", None).await;
+    let second = input_value(&next, SESSION_INPUT).unwrap();
+    assert_ne!(second, first);
+    assert!(next.contains(&format!("data-listed-sessions=\"{first}\"")));
+    // The server stays authoritative: the used name is still refused.
+    assert_problem(
+        upload(first.clone()).await,
+        StatusCode::CONFLICT,
+        "creator_session_exists",
+    )
+    .await;
+    assert_eq!(upload(second.clone()).await.status(), StatusCode::CREATED);
+
+    let english = ok_page_html(&app, "/projects/demo/import", Some("synapse_local_lang=en")).await;
+    assert!(english.contains(EN_DEFAULT_HINT));
+
+    // Exact names need one UTC date across the requests above.
+    if utc_dates_around_today() == dates {
+        assert_eq!(first, format!("session-{date}-1"));
+        assert_eq!(
+            by_date,
+            dates
+                .iter()
+                .map(|date| (date.clone(), Some(format!("session-{date}-1"))))
+                .collect::<BTreeMap<_, _>>()
+        );
+        assert_eq!(second, format!("session-{date}-2"));
+        assert_eq!(
+            input_value(&english, SESSION_INPUT),
+            Some(format!("session-{date}-3"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn session_suggestion_avoids_sessions_outside_the_listed_two_hundred() {
+    let (directory, app, _fixture) = test_app_with_creator("Many sessions");
+    let dates = utc_dates_around_today();
+    let date = dates[1].clone();
+    let taken = format!("session-{date}-1");
+    // Point Refs at an existing decision Commit: the listing is Ref-shaped,
+    // so this creates rows without running 200 creator sessions. The taken
+    // name is written first, so 200 newer rows push it out of the list.
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    let head = repository
+        .refs()
+        .get("decision/creator/render-session")
+        .unwrap()
+        .unwrap()
+        .head;
+    let names = std::iter::once(taken.clone())
+        .chain((0..200).map(|index| format!("filler-{index:03}")))
+        .collect::<Vec<_>>();
+    // Strictly increasing times as well as event order: the taken name is
+    // the oldest of these rows, whichever the listing sorts by.
+    for (index, name) in (0_i64..).zip(&names) {
+        repository
+            .update_ref(synapse_sqlite::RefUpdate {
+                ref_name: &format!("decision/creator/{name}"),
+                expected_head: None,
+                new_head: &head,
+                metadata: synapse_sqlite::ReflogMetadata::at(1_000 + index),
+            })
+            .unwrap();
+    }
+    drop(repository);
+
+    let page = ok_page_html(&app, "/projects/demo/import", None).await;
+    let listed = input_attribute(&page, SESSION_INPUT, "data-listed-sessions").unwrap();
+    let listed = listed.split(' ').collect::<BTreeSet<_>>();
+    assert_eq!(listed.len(), 200);
+    assert!(!listed.contains(taken.as_str()));
+    let suggested = input_value(&page, SESSION_INPUT).unwrap();
+    assert_ne!(suggested, taken);
+    if utc_dates_around_today() == dates {
+        assert_eq!(suggested, format!("session-{date}-2"));
+    }
+}
+
+#[tokio::test]
+async fn export_form_suggests_an_unused_archive_name_and_restore_has_no_fixed_date() {
+    let (_directory, app, archive_root) = test_app_with_archive_root();
+    let dates = utc_dates_around_today();
+    let date = dates[1].clone();
+
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
+    let first = input_value(&page, ARCHIVE_INPUT).unwrap();
+    let by_date = defaults_by_date(&page, ARCHIVE_INPUT);
+    assert!(!page.contains("nightly-2026-08-26"));
+    assert!(page.contains(JA_DEFAULT_HINT));
+    // The export field is labelled by its own label; the hints describe it.
+    assert!(page.contains("<label for=\"archive-export-name\">"));
+    assert_eq!(
+        input_attribute(&page, ARCHIVE_INPUT, "aria-describedby").as_deref(),
+        Some("archive-export-name-hint archive-export-name-default-hint")
+    );
+    // The restore input is left for the person to fill from the Archives list.
+    let restore = &page[page.find("data-archive-restore=\"true\"").unwrap()..];
+    let restore_tag = &restore[restore.find("name=\"archive_name\"").unwrap()..];
+    let restore_tag = &restore_tag[..restore_tag.find('>').unwrap()];
+    assert!(!restore_tag.contains("value=") && !restore_tag.contains("placeholder="));
+
+    let start = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/archive-exports",
+            "application/json",
+            Body::from(format!(
+                r#"{{"archive_name":"{first}","confirm_project_key":"demo"}}"#
+            )),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::ACCEPTED);
+    let start = to_bytes(start.into_body(), 64 * 1024).await.unwrap();
+    let accepted: serde_json::Value = serde_json::from_slice(&start).unwrap();
+    let terminal = wait_for_terminal_operation(&app, accepted["poll_path"].as_str().unwrap()).await;
+    assert_eq!(terminal["state"], "succeeded");
+    assert!(archive_root.join(&first).join("manifest.json").is_file());
+
+    // Any existing entry, including a plain file, makes a name unavailable,
+    // matching the export's own no-replace check.
+    let second = input_value(
+        &ok_page_html(&app, "/projects/demo/maintenance", None).await,
+        ARCHIVE_INPUT,
+    )
+    .unwrap();
+    assert_ne!(second, first);
+    fs::write(archive_root.join(&second), b"not an archive").unwrap();
+    let third = input_value(
+        &ok_page_html(&app, "/projects/demo/maintenance", None).await,
+        ARCHIVE_INPUT,
+    )
+    .unwrap();
+    assert_ne!(third, second);
+    assert_ne!(third, first);
+
+    if utc_dates_around_today() == dates {
+        assert_eq!(
+            by_date,
+            dates
+                .iter()
+                .map(|date| (date.clone(), Some(format!("demo-{date}"))))
+                .collect::<BTreeMap<_, _>>()
+        );
+        assert_eq!(first, format!("demo-{date}"));
+        assert_eq!(second, format!("demo-{date}-2"));
+        assert_eq!(third, format!("demo-{date}-3"));
+    }
+}
+
+#[tokio::test]
+async fn export_form_without_a_usable_suggestion_renders_an_empty_name_and_no_hint() {
+    let (_directory, app, archive_root) = test_app_with_archive_root();
+    let assert_no_value = |page: &str| {
+        assert_eq!(input_value(page, ARCHIVE_INPUT).as_deref(), Some(""));
+        assert!(page.contains(
+            "<span id=\"archive-export-name-default-hint\" class=\"field__hint\" hidden>"
+        ));
+        assert_eq!(
+            input_attribute(page, ARCHIVE_INPUT, "aria-describedby").as_deref(),
+            Some("archive-export-name-hint")
+        );
+    };
+
+    // Every candidate name for all three dates is taken: each date is sent
+    // as null, so the page can tell it from a date it was not given.
+    let dates = utc_dates_around_today();
+    for date in &dates {
+        for sequence in 1..=MAX_ARCHIVE_NAME_PROBES {
+            let name = if sequence == 1 {
+                format!("demo-{date}")
+            } else {
+                format!("demo-{date}-{sequence}")
+            };
+            fs::write(archive_root.join(name), b"taken").unwrap();
+        }
+    }
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
+    if utc_dates_around_today() == dates {
+        assert_no_value(&page);
+        assert_eq!(
+            defaults_by_date(&page, ARCHIVE_INPUT),
+            dates.iter().map(|date| (date.clone(), None)).collect()
+        );
+    }
+
+    // A missing archive root suggests nothing rather than every name.
+    fs::remove_dir_all(&archive_root).unwrap();
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
+    assert_no_value(&page);
+    assert!(defaults_by_date(&page, ARCHIVE_INPUT).is_empty());
+}
+
+/// Record complete sessions in one project: every `(session, current)` pair
+/// shares one Original and gets its own AI output.
+fn test_app_with_candidates(sessions: &[(&str, &str)]) -> (TestDirectory, Router) {
+    let directory = TestDirectory::new();
+    let repository = directory.0.join("repository");
+    fs::create_dir(&repository).unwrap();
+    let original = directory.0.join("candidate-original.png");
+    fs::write(&original, b"\x89PNG\r\n\x1a\ncandidate-original").unwrap();
+    for (session, current_bytes) in sessions {
+        let current = directory.0.join(format!("{session}-current.png"));
+        let ai_output = directory.0.join(format!("{session}-ai-output.gif"));
+        fs::write(&current, format!("\x7fPNG {current_bytes}")).unwrap();
+        fs::write(&ai_output, format!("GIF89a{session}")).unwrap();
+        run_creator_session(&CreatorRunOptions {
+            repository: repository.clone(),
+            session: (*session).into(),
+            original_image: original.clone(),
+            current_image: current,
+            ai_output,
+            subject_label: format!("Mural <{session}>"),
+            creator_name: "Test creator".into(),
+            disposition: CreatorDisposition::Defer,
+            rationale: None,
+        })
+        .unwrap();
+    }
+    let service = Arc::new(
+        LocalService::new([synapse_local_service::ProjectRegistration::new(
+            "demo",
+            "Candidate project",
+            repository,
+        )])
+        .unwrap(),
+    );
+    let application =
+        build_with_identity(service, 43123, "a".repeat(64), "local-test-instance".into());
+    (directory, application.into_router())
+}
+
+async fn page_html(app: &Router, path: &str, cookie: Option<&str>) -> (StatusCode, String) {
+    let mut builder = request(path);
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+fn candidate_order(html: &str) -> Vec<&str> {
+    html.split("data-candidate=\"")
+        .skip(1)
+        .map(|rest| &rest[..rest.find('"').unwrap()])
+        .collect()
+}
+
+#[tokio::test]
+async fn candidate_comparison_shows_only_sessions_with_the_same_references() {
+    let (_directory, app) = test_app_with_candidates(&[
+        ("candidate-a", "shared"),
+        ("candidate-b", "shared"),
+        ("candidate-c", "shared"),
+        ("other-current", "different"),
+    ]);
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-b/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_no_application_english(&html);
+    // The opened session comes first; the others follow the dashboard order.
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), 3, "{order:?}");
+    assert_eq!(order[0], "candidate-b");
+    for session in ["candidate-a", "candidate-c"] {
+        assert!(order.contains(&session), "{session}");
+        assert!(html.contains(&format!(
+            "href=\"/projects/demo/creator-sessions/{session}\""
+        )));
+    }
+    assert!(!html.contains("other-current"));
+    // Each AI output and the shared references use the existing verified
+    // image route and are loaded lazily by the browser.
+    for session in ["candidate-a", "candidate-b", "candidate-c"] {
+        assert!(html.contains(&format!(
+            "data-url=\"/api/v1/projects/demo/creator-sessions/{session}/images/ai-output\""
+        )));
+        assert!(html.contains(&format!("alt=\"{session}のAI output\"")));
+    }
+    for role in ["original", "current"] {
+        assert!(html.contains(&format!(
+            "data-url=\"/api/v1/projects/demo/creator-sessions/candidate-b/images/{role}\""
+        )));
+    }
+    assert!(html.contains("alt=\"candidate-bに記録されたOriginal\""));
+    assert_eq!(
+        html.matches("data-synapse-image-lazy").count(),
+        5,
+        "two shared references and three AI outputs"
+    );
+    // Per-card statuses stay silent; failures are announced by name in one
+    // live region, so successful loads are not announced.
+    assert_eq!(
+        html.matches("data-synapse-image-status class=\"muted\">")
+            .count(),
+        5
+    );
+    assert_eq!(html.matches("role=\"status\"").count(), 1);
+    // Each failure is announced once: later additions do not re-read earlier ones.
+    assert!(html.contains(
+        "role=\"status\" aria-atomic=\"false\" aria-relevant=\"additions\" data-synapse-image-failures"
+    ));
+    assert_eq!(
+        html.matches("data-failure-announcer=\"candidate-image-failures\"")
+            .count(),
+        5
+    );
+    // References and candidates share one grid, references first.
+    let grid = &html[html.find("candidate-grid").unwrap()..];
+    assert!(
+        grid.find("data-reference=\"Original\"").unwrap() < grid.find("data-candidate=").unwrap()
+    );
+    // The grouping is labelled unverified, its bounds are stated, and the
+    // page offers no write.
+    assert!(html.contains("data-candidates-unverified"));
+    assert!(html.contains("この選び方は検証していません。"));
+    assert!(!html.contains("class=\"notice\" data-tone=\"warning\""));
+    assert!(html.contains("最大200件"));
+    assert!(html.contains("表示は最大6件"));
+    assert!(!html.contains("data-candidate-shown"));
+    assert!(!html.contains("<form"));
+    assert!(!html.contains("data-synapse-api-form"));
+    // Recorded overview fields are shown, with user text escaped.
+    assert!(html.contains("Mural &#60;candidate-a&#62;"));
+    assert!(!html.contains("Mural <candidate-a>"));
+    assert!(html.contains("</span> 保留</p>"));
+
+    let image = app
+        .clone()
+        .oneshot(
+            request("/api/v1/projects/demo/creator-sessions/candidate-a/images/ai-output")
+                .header("x-synapse-local-token", "a".repeat(64))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(image.status(), StatusCode::OK);
+    let bytes = to_bytes(image.into_body(), 1024).await.unwrap();
+    assert_eq!(&bytes[..], b"GIF89acandidate-a");
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-b/candidates",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<html lang=\"en\">"));
+    assert!(html.contains("<h1>Compare candidates</h1>"));
+    assert!(html.contains("That choice is not verified."));
+    assert!(html.contains("The opened session is compared with at most 200 sessions in the session list, and at most 6 are shown."));
+    assert!(html.contains("alt=\"AI output of candidate-a\""));
+    assert!(html.contains("alt=\"Original recorded in candidate-b\""));
+    assert!(html.contains("Opened session"));
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/other-current/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(candidate_order(&html), ["other-current"]);
+    assert!(html.contains("data-candidate-none"));
+}
+
+#[tokio::test]
+async fn session_page_links_to_candidates_only_when_others_share_its_references() {
+    let (_directory, app) = test_app_with_candidates(&[
+        ("candidate-a", "shared"),
+        ("candidate-b", "shared"),
+        ("other-current", "different"),
+    ]);
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/candidate-a", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("href=\"/projects/demo/creator-sessions/candidate-a/candidates\""));
+    assert!(html.contains("同じOriginal／Currentの候補2件を並べて比較"));
+    assert!(html.contains(
+        "このセッションと比べるのはセッション一覧の最大200件で、比較画面の表示は最大6件です。"
+    ));
+    let (_, english) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-a",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(english.contains("Compare 2 candidates with the same Original and Current"));
+
+    let (status, html) =
+        page_html(&app, "/projects/demo/creator-sessions/other-current", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("/candidates\""));
+    assert!(!html.contains("data-candidates-link"));
+}
+
+#[tokio::test]
+async fn candidate_comparison_rejects_unknown_sessions_and_projects() {
+    let (_directory, app) = test_app_with_candidates(&[("candidate-a", "shared")]);
+    for path in [
+        "/projects/demo/creator-sessions/missing/candidates",
+        "/projects/demo/creator-sessions/Not-A-Slug/candidates",
+        "/projects/unknown/creator-sessions/candidate-a/candidates",
+    ] {
+        let (status, html) = page_html(&app, path, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(html.contains("<html lang=\"ja\">"), "{path}");
+        assert!(!html.contains("data-candidate="), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn candidate_comparison_states_how_many_matches_it_does_not_show() {
+    let sessions = (0..=synapse_local_service::MAX_CREATOR_CANDIDATES)
+        .map(|index| format!("candidate-{index}"))
+        .collect::<Vec<_>>();
+    let pairs = sessions
+        .iter()
+        .map(|session| (session.as_str(), "shared"))
+        .collect::<Vec<_>>();
+    let (_directory, app) = test_app_with_candidates(&pairs);
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    assert_eq!(order[0], "candidate-0");
+    assert!(html.contains("data-candidate-shown"));
+    assert!(html.contains("7件のうち6件を表示しています。"));
+    let (_, english) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0/candidates",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(english.contains("Showing 6 of 7 candidates. The other is named below the images."));
+    assert!(english.contains("data-candidate-others>Other matching session: <a "));
+    // The one match beyond the cap is named as a plain link.
+    let others = &html[html.find("data-candidate-others").unwrap()..];
+    assert!(others.starts_with("data-candidate-others>ほかに一致したセッション: <a href=\"/projects/demo/creator-sessions/candidate-1\">candidate-1</a></p>"), "{others:.200}");
+
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/candidate-0", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("同じOriginal／Currentの候補を並べて比較（7件中6件を表示）"));
+    let (_, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/candidate-0",
+        Some("synapse_local_lang=en"),
+    )
+    .await;
+    assert!(html.contains("Compare candidates with the same Original and Current (6 of 7 shown)"));
+}
+
+fn ref_head(repository: &synapse_core::Repository, name: &str) -> String {
+    repository
+        .refs()
+        .snapshot()
+        .unwrap()
+        .refs
+        .into_iter()
+        .find(|reference| reference.name == name)
+        .unwrap()
+        .head
+}
+
+/// Point new sessions' Ref pairs at `heads` (a Proposal and a Decision head),
+/// as if each had been recorded from the same references. Creating hundreds of
+/// real sessions in a test would take minutes. Each pair gets a strictly
+/// later reflog time and event than anything before it.
+fn publish_session_copies(
+    repository: &mut synapse_core::Repository,
+    heads: &(String, String),
+    sessions: &[String],
+) {
+    let mut occurred_at = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos() as i64;
+    for session in sessions {
+        for (prefix, head) in [
+            ("proposal/creator-agent", &heads.0),
+            ("decision/creator", &heads.1),
+        ] {
+            occurred_at += 1;
+            repository
+                .update_ref(synapse_sqlite::RefUpdate {
+                    ref_name: &format!("{prefix}/{session}"),
+                    expected_head: None,
+                    new_head: head,
+                    metadata: synapse_sqlite::ReflogMetadata::at(occurred_at),
+                })
+                .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn candidate_comparison_compares_only_the_session_list_window_and_says_so() {
+    let (directory, app) = test_app_with_candidates(&[("opened-oldest", "shared")]);
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    let heads = (
+        ref_head(&repository, "proposal/creator-agent/opened-oldest"),
+        ref_head(&repository, "decision/creator/opened-oldest"),
+    );
+    // 200 copies newer than the opened session fill the window exactly. Every
+    // Ref update gets its own later event, so the window does not depend on
+    // tie-breaking.
+    let copies = (0..synapse_local_service::MAX_CREATOR_SESSION_SUMMARIES)
+        .map(|index| format!("copy-{index:03}"))
+        .collect::<Vec<_>>();
+    publish_session_copies(&mut repository, &heads, &copies);
+    let candidates_path = "/projects/demo/creator-sessions/opened-oldest/candidates";
+
+    // 201 sessions: only the opened one lies outside the 200 rows, so every
+    // other session was compared and nothing is reported as skipped.
+    let (status, html) = page_html(&app, candidates_path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    // The opened session comes first although it is outside the window.
+    assert_eq!(order[0], "opened-oldest");
+    assert!(html.contains("201件のうち6件を表示しています。"));
+    assert!(!html.contains("data-candidate-comparison-limited"));
+
+    // 202 sessions: a newer copy pushes the oldest copy out of the window.
+    // That matching session is now neither compared, shown, nor counted.
+    publish_session_copies(&mut repository, &heads, &["copy-newest".to_owned()]);
+    drop(repository);
+    let (status, html) = page_html(&app, candidates_path, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), synapse_local_service::MAX_CREATOR_CANDIDATES);
+    assert_eq!(order[0], "opened-oldest");
+    assert_eq!(order[1], "copy-newest");
+    assert!(!html.contains("copy-000"));
+    // 200 compared rows plus the opened session.
+    assert!(html.contains("201件のうち6件を表示しています。"));
+    assert!(html.contains("data-candidate-comparison-limited"));
+    assert!(html.contains("このプロジェクトには200件を超えるセッションがあるため"));
+    // The 195 matches beyond the cap are named; the newest copies are shown.
+    let others = &html[html.find("data-candidate-others").unwrap()..];
+    let others = &others[..others.find("</p>").unwrap()];
+    assert_eq!(others.matches("<a href=").count(), 195);
+    assert!(others.contains(">copy-001</a>"));
+
+    let (status, html) =
+        page_html(&app, "/projects/demo/creator-sessions/opened-oldest", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("同じOriginal／Currentの候補を並べて比較（201件中6件を表示）"));
+}
+
+/// Publish a decision Ref for `session` whose head copies the base checkpoint
+/// of `source` with a Tree that lacks `missing_entry`. The closure stays
+/// valid, so the repository still verifies; only the grouping key is absent.
+fn publish_session_without_entry(
+    repository: &mut synapse_core::Repository,
+    source: &str,
+    session: &str,
+    missing_entry: &str,
+) {
+    let read = |repository: &synapse_core::Repository, oid: &str| -> serde_json::Value {
+        serde_json::from_slice(&repository.objects().read_raw(oid).unwrap().unwrap()).unwrap()
+    };
+    let decision = read(
+        repository,
+        &ref_head(repository, &format!("decision/creator/{source}")),
+    );
+    let mut base = read(repository, decision["parents"][0].as_str().unwrap());
+    let mut tree = read(repository, base["snapshot"].as_str().unwrap());
+    tree["entries"]
+        .as_object_mut()
+        .unwrap()
+        .remove(missing_entry)
+        .unwrap();
+    base["snapshot"] = repository
+        .put_object(&serde_json::to_vec(&tree).unwrap())
+        .unwrap()
+        .oid
+        .into();
+    let head = repository
+        .put_object(&serde_json::to_vec(&base).unwrap())
+        .unwrap()
+        .oid;
+    repository
+        .update_ref(synapse_sqlite::RefUpdate {
+            ref_name: &format!("decision/creator/{session}"),
+            expected_head: None,
+            new_head: &head,
+            metadata: synapse_sqlite::ReflogMetadata::at(1),
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn candidate_cards_show_only_recorded_decisions_and_missing_references_degrade() {
+    let (directory, app) =
+        test_app_with_candidates(&[("decided-a", "shared"), ("decided-b", "shared")]);
+    // An interrupted proposal with the same references has no decision.
+    let original = directory.0.join("candidate-original.png");
+    let current = directory.0.join("interrupted-current.png");
+    let ai_output = directory.0.join("interrupted-ai-output.gif");
+    fs::write(&current, "\x7fPNG shared").unwrap();
+    fs::write(&ai_output, "GIF89ainterrupted").unwrap();
+    drop(
+        begin_creator_session(&CreatorBeginOptions {
+            repository: directory.0.join("repository"),
+            session: "interrupted".into(),
+            original_image: original,
+            current_image: current,
+            ai_output,
+            subject_label: "Interrupted candidate".into(),
+            creator_name: "Test creator".into(),
+        })
+        .unwrap(),
+    );
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    publish_session_without_entry(&mut repository, "decided-a", "no-current", "current.image");
+    drop(repository);
+    // A review waiting in this process, from the same references.
+    let boundary = "candidate-pending";
+    let begin = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/creator-sessions",
+            format!("multipart/form-data; boundary={boundary}"),
+            Body::from(multipart_body(
+                boundary,
+                &[
+                    ("session", "text/plain; charset=utf-8", b"awaiting"),
+                    (
+                        "subject_label",
+                        "text/plain; charset=utf-8",
+                        b"Awaiting review",
+                    ),
+                    ("creator_name", "text/plain; charset=utf-8", b"HTTP creator"),
+                    (
+                        "original_image",
+                        "application/octet-stream",
+                        b"\x89PNG\r\n\x1a\ncandidate-original",
+                    ),
+                    (
+                        "current_image",
+                        "application/octet-stream",
+                        b"\x7fPNG shared",
+                    ),
+                    ("ai_output", "application/octet-stream", b"GIF89aawaiting"),
+                ],
+            )),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(begin.status(), StatusCode::CREATED);
+
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/decided-a/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let order = candidate_order(&html);
+    assert_eq!(order.len(), 4, "{order:?}");
+    assert!(order.contains(&"interrupted"));
+    assert!(order.contains(&"awaiting"));
+    assert!(!order.contains(&"no-current"));
+    let card = |session: &str| {
+        let start = html.find(&format!("data-candidate=\"{session}\"")).unwrap();
+        let end = html[start..].find("</figure>").unwrap() + start;
+        html[start..end].to_owned()
+    };
+    let interrupted = card("interrupted");
+    assert!(interrupted.contains("未完了"));
+    assert!(!interrupted.contains("取得できません</p>"));
+    assert!(interrupted.contains("未完了</span></p>"), "{interrupted}");
+    assert!(card("decided-b").contains("完了</span> 保留</p>"));
+    // A review awaiting a decision has neither a decision nor a time yet,
+    // so neither is printed as "unavailable".
+    let awaiting = card("awaiting");
+    assert!(awaiting.contains("レビュー待ち</span></p>"), "{awaiting}");
+    assert!(!awaiting.contains("data-candidate-time"), "{awaiting}");
+    assert!(!awaiting.contains("取得できません"), "{awaiting}");
+    assert!(interrupted.contains("data-candidate-time"));
+    assert!(card("decided-b").contains("data-candidate-time"));
+
+    // Without readable references nothing is grouped, no image is requested,
+    // and both pages still render.
+    let (status, html) = page_html(
+        &app,
+        "/projects/demo/creator-sessions/no-current/candidates",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("data-candidate-references-unavailable"));
+    assert!(html.contains("このセッションのOriginalとCurrentを概要から読み取れない"));
+    assert!(!html.contains("data-synapse-image"));
+    assert!(!html.contains("data-reference"));
+    assert!(candidate_order(&html).is_empty());
+    let (status, html) = page_html(&app, "/projects/demo/creator-sessions/no-current", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("data-candidates-link"));
+}
+
+#[tokio::test]
+async fn dashboard_rows_awaiting_review_show_no_unavailable_decision_or_time() {
+    let (_directory, app, _fixture) = test_app_with_creator("Demo project");
+    let boundary = "dashboard-awaiting";
+    let begin = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/creator-sessions",
+            format!("multipart/form-data; boundary={boundary}"),
+            Body::from(valid_creator_multipart(boundary)),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(begin.status(), StatusCode::CREATED);
+
+    for (cookie, unavailable, adopt) in [
+        (None, "取得できません", "採用"),
+        (Some("synapse_local_lang=en"), "Unavailable", "adopt"),
+    ] {
+        let (status, html) = page_html(&app, "/projects/demo", cookie).await;
+        assert_eq!(status, StatusCode::OK);
+        let row = |session: &str| {
+            html.split("<tr data-creator-session-row")
+                .skip(1)
+                .map(|row| &row[..row.find("</tr>").unwrap()])
+                .find(|row| row.contains(&format!("/creator-sessions/{session}\"")))
+                .unwrap()
+                .to_owned()
+        };
+        // The waiting review shows its state alone and "—" for the time; the
+        // filter attributes stay usable (state "pending", no disposition).
+        let awaiting = row("web-review");
+        assert!(
+            awaiting.starts_with(" data-state=\"pending\" data-disposition=\"\""),
+            "{awaiting}"
+        );
+        assert!(awaiting.contains("</span></td>"), "{awaiting}");
+        assert!(awaiting.contains("<td>—</td>"), "{awaiting}");
+        assert!(!awaiting.contains(unavailable), "{awaiting}");
+        // A recorded decision and time are still shown.
+        let complete = row("render-session");
+        assert!(complete.contains("data-disposition=\"adopt\""));
+        assert!(
+            complete.contains(&format!("</span> {adopt}</td>")),
+            "{complete}"
+        );
+        assert!(complete.contains("data-local-time"));
+    }
 }

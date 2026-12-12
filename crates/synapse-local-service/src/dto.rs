@@ -283,6 +283,31 @@ pub struct CreatorSessionList {
     pub sessions: Vec<CreatorSessionSummary>,
 }
 
+/// Sessions that record the same Original and Current as one opened session.
+///
+/// This is an unverified display grouping for the server-rendered comparison
+/// page, not a versioned API DTO. It is read from the same bounded rows as the
+/// dashboard and never grants authority: each linked session page rebuilds its
+/// verified report before showing detail or accepting a decision.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreatorCandidateGroup {
+    /// False when the opened session's Original and Current Blob OIDs could
+    /// not be read; `candidates` then holds only the opened session.
+    pub references_available: bool,
+    /// Matching sessions in display order, at most
+    /// [`crate::MAX_CREATOR_CANDIDATES`], with unverified overview fields.
+    /// The opened session is always first.
+    pub candidates: Vec<CreatorSessionSummary>,
+    /// Names of the matching sessions beyond the cap, in display order. They
+    /// come from the same comparison and need no further reads.
+    pub other_matches: Vec<String>,
+    /// `candidates.len() + other_matches.len()`.
+    pub matched: usize,
+    /// True when a session other than the opened one was left outside the
+    /// compared rows.
+    pub comparison_limited: bool,
+}
+
 /// Trusted, already-staged inputs for one creator proposal.
 ///
 /// Repository selection remains a separate catalog key on [`crate::LocalService`].

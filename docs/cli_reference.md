@@ -110,11 +110,26 @@ source repositoryを作成せず、CAS、Refs、reflogへ書き込まずにbundl
 取得せず、source pathをSQLiteへ渡さない。main fileをprivate temporary fileへcopyしながらSHA-256を計算し、
 copy後にsourceを再読して計算したSHA-256との一致を確認して、temporary copyだけをSQLiteでopenする。
 `refs.sqlite3-wal`／`refs.sqlite3-shm`／`refs.sqlite3-journal`の存在、またはcopy中のsource変更によるdigest不一致は
-`read_only_source_busy`でfail closedし、512 MiB超過は拒否する。SQLiteがread用sidecarを
+`read_only_source_busy`でfail closedし、512 MiB超過は拒否する。LinuxとmacOSでは、`synapse serve`は
+Ctrl-C、ターミナルを閉じたとき（SIGHUP）、SIGTERMのいずれでもrepositoryを閉じてから終了するため、sidecarは
+残らない。処理中のrequestは最大10秒待つ。2回目のCtrl-C、SIGTERM、SIGHUPでrequestの待ちは終わるが、すでに始まったrepositoryの
+処理は必ず最後まで終える。sidecarはcommit済みのRef更新を含むことがあるため、手で削除しない。このrepository
+自身のprocessがSIGKILL、crash、停電で止まって残った場合だけ、`refs.sqlite3`とすべての`refs.sqlite3-*`を
+先に安全な場所へコピーしてから`synapse fsck <repo>`を一度実行し、`issues=0`と`synapse creator-list <repo>`の
+session一覧を確かめる。`fsck`はrepositoryを作成しない。手作業のコピーや復元で残ったsidecarなら実行せず、
+archiveから`synapse restore`する。結果が違う場合の戻し方を含む手順は
+[Creator操作ガイド](./creator_workflow.md#exportがrepositoryを使用中と報告したとき)を参照する。SQLiteがread用sidecarを
 必要とする場合もtemporary copyの隣だけに作り、source repositoryには作らない。destinationはsource
 repository自身またはその子directoryにできず、parentは既存のreal directory、destination自身は不存在で
 なければならない。生成fileを同じparent内のstaging directoryへ書込み・syncした後、対応platformでは
 atomic no-replaceで公開する。
+
+destinationと`--presentation`のfileは、parentまでのpathにsymlinkを一つも含められない。macOSの`/tmp`と
+`/var`（`mktemp -d`の作成先）もsymlinkである。相対pathはcurrent directoryの実体pathに結合して検査し、
+検査前に入力pathを解決しない（解決後のpathにはsymlinkが残らず、検査の意味がなくなるため）。拒否時の
+`unsafe_path`は、最初に見つけたsymlinkとそのlink先、解決できた場合は解決後のpathを示す。解決後の
+pathが意図した場所であればそれを渡し、そうでなければ入出力をhome directory配下に置く。`preview`はparentまでのpathを
+検査せず、bundle directory自体とその中のsymlinkだけを拒否する。
 
 - CLIが発見するcomplete／incomplete creator sessionは合計最大100件で、超過は拒否する。
   `--session <id>`を指定しても、このrepository-wide discovery boundは緩和しない。
@@ -195,6 +210,31 @@ synapse present preview public-view
 主なcompanion error codeは`usage_error`、`destination_exists`、`unsafe_path`、
 `read_only_source_busy`、`repository_error`、`creator_report_error`、`projection_invalid`、
 `bundle_invalid`、`storage_error`である。
+
+## `synapse serve` CLI
+
+`synapse serve`（互換linkでは`synapse-local`）はloopback-onlyのlocalhost UIを起動する。repository pathの規則、
+複数project、`--archive-root`、`--import-root`、停止方法は[localhost runbook](../deploy/local/README.md#build-and-start)を参照する。
+
+```text
+synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]
+```
+
+次の2点はv1.5.0より新しいbuildの動作である。
+
+- `--project`、`--label`、`--import-root`をどれも指定しない場合（引数なしの`synapse serve`など）は、serverを起動せず、
+  次の操作の案内をstderrへ出す。1行目は`synapse serve: no --project folder was given, so the server did not start.`
+  （互換linkでは`synapse-local:`で始まる）。続けて、用途、folderが既に存在する必要があること、空folderが新しいprojectになること、
+  `$HOME`を展開しないままの起動例（`--archive-root`と`--open`を含む）、`--label`の使い方、`--archive-root`（project folderの外にある既存folder）で「管理」画面のbackupのexport／restoreが有効になること、全optionを見る`--help`を示す。利用者のpathは表示しない。
+  exit codeは従来どおり1で、scriptやAIエージェントはserverが起動しなかったことを判別できる。
+  `--label`または`--import-root`だけを指定した場合は、従来の1行error
+  `at least one --project key=path registration is required`を出す。
+- `--open`は、originの行を表示した後、既定のブラウザでそのorigin（`http://127.0.0.1:PORT`）を開く。macOSでは`open`、
+  Linuxでは`xdg-open`を`PATH`の絶対pathのdirectoryからだけ探す。空や相対のentryは起動時のfolderを指すため使わない。
+  見つけたopenerをshellを介さず、originだけを引数にして起動する。session tokenや利用者入力は渡さない。
+  openerは別process groupで動き、serverはその終了を待たずにrequestを受け付ける。openerが見つからない、または失敗した場合は
+  `Could not open a browser; open <origin> yourself.`を1行出し、serverは動き続ける。その他のplatformでは常にこの1行を出す。
+  `--open`は1回だけ指定でき、`--open=VALUE`は未知のoptionとして拒否する。
 
 ## Repository layout
 

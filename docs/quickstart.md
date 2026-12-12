@@ -46,7 +46,8 @@ node scripts/verify_core_fixtures.mjs
 
 ```bash
 SG=target/release/synapse
-DEMO="$(mktemp -d)"
+# macOSのmktemp -dはsymlinkの/var配下を返す。後のpresent exportが拒否されないよう実体pathを使う。
+DEMO="$(mktemp -d)" && DEMO="$(cd -P -- "$DEMO" && pwd)"
 REPO="$DEMO/repository"
 ARCHIVE="$DEMO/archive"
 RESTORED="$DEMO/restored"
@@ -246,10 +247,12 @@ synapse restore <archive-dir> <repo>
 synapse creator-run <repo> <session> <original> <current> <ai-output> --subject <label> --creator <name> --decision <adopt|reject|defer> [--rationale <text>]
 synapse creator-report <repo> <session> [--format text|json]
 
-synapse serve [--project KEY=PATH] [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT]
+synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]
 synapse present export <repo> <output-dir> [--session <id>] [--presentation <presentation.toml>] [--public] [--target <synapse|github> | --synapse | --github]
 synapse present preview <bundle-dir>
 ```
+
+`synapse serve`の`--project`は1つ以上必要で、繰り返し指定できる。`--open`はv1.5.0より新しいbuildだけが受け付ける。
 
 `cargo run` を使う場合は Cargo と CLI 引数の間に `--` が必要である。
 
@@ -267,9 +270,11 @@ cargo run -p synapse-cli -- --help
 | `closure_missing` | Commit から必要 object へ到達できない | Ref 更新前に依存 Blob / Record / Tree / parent を投入する |
 | `ref_conflict` | expected head が current head と異なる | `refs` で current head を読み、branch または明示 merge を選ぶ |
 | `resource_limit` | input、graph、archive object件数／bytes／manifest等が実装上限を超えた | input またはrepositoryを分割し、既定上限を [Security model](./security_model.md) で確認する |
+| `unsafe_path` | 安全のためpathが拒否された。例: `present export`の出力先や`--presentation`のparentまでのpathにsymlinkがある（macOSの`/tmp`・`/var`など） | messageが上位folderのsymlinkを示す場合は、示された解決後のpathが意図した場所ならそれを渡すか、home directory配下に置く |
 | `archive_invalid` | checksum、manifest、OID、closure の不一致 | archive を変更せず export 元から作り直す |
 | `archive_not_empty` | restore 先に object または Ref が存在する | 新しい空 repository path を使う |
 | `fsck_failed` | integrity issue が見つかった | 元 data を保全し、手編集しない。正しい写しがあれば `synapse repair` で戻す（[手順](./creator_workflow.md#記録が壊れたときに元へ戻す)） |
+| `read_only_source_busy` | `synapse serve` などが source repository を使っている、または突然止まった process が `refs.sqlite3-wal` 等を残した | process を止めて再実行する。残った file は削除せず [手順](./creator_workflow.md#exportがrepositoryを使用中と報告したとき) に従う |
 | `creator_session_exists` / `creator_session_incomplete` | create-only session名がcomplete／partial stateですでに存在する | current creator Refsを診断し、completeなら`creator-report`、新規runなら別session名を使う |
 | `creator_report_invalid` | current creator Refs、lineage、既知byte-identity evidenceがsession contractと一致しない | Ref／CASを保全し、手編集せず不一致を調査する |
 | `creator_implementation_unrecognized` | sessionを作ったbuildのbyte-identity implementationを、このbuildが認識しない（新しいreleaseや未リリースのsource build） | データ破損ではない。作成したbuild、またはそれ以降のreleaseで開く |
