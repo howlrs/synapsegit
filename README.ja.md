@@ -49,7 +49,9 @@
 
 [![壁画の画像を見比べるローカル画面](./docs/assets/synapse-local/image-comparison.png)](./docs/assets/synapse-local/image-comparison.png)
 
-*チュートリアルの合成画像を使った実際の比較画面（v1.0.0-rc.1撮影）。表示言語は日本語・英語を選べます。*
+*チュートリアルの合成画像を使った実際の比較画面（v1.6.0で撮影）。表示言語は日本語・英語を選べます。*
+
+同じOriginal／Currentに対するAIの案を複数記録した場合は、セッション画面から[案を並べて見比べる](./docs/creator_workflow.md#複数の候補を並べて見比べる)こともできます。
 
 ### コマンドで起動する
 
