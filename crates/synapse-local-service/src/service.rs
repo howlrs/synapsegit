@@ -49,6 +49,8 @@ pub const MAX_PENDING_CREATOR_SESSIONS: usize = 64;
 pub const MAX_PENDING_CREATOR_SESSIONS_PER_PROJECT: usize = 8;
 pub const MAX_IMPORT_INBOX_ITEMS: usize = 256;
 pub const MAX_STAGED_IMPORTS: usize = 8;
+const CREATOR_PROPOSAL_REF_PREFIX: &str = "proposal/creator-agent/";
+const CREATOR_DECISION_REF_PREFIX: &str = "decision/creator/";
 const STAGED_IMPORT_TTL: Duration = Duration::from_secs(15 * 60);
 /// Server-fixed work ceiling for one HTTP-facing maintenance integrity check.
 ///
@@ -650,11 +652,7 @@ impl LocalService {
                         .refs
                         .iter()
                         .filter_map(|reference| {
-                            reference
-                                .name
-                                .strip_prefix("proposal/creator-agent/")
-                                .or_else(|| reference.name.strip_prefix("decision/creator/"))
-                                .map(str::to_owned)
+                            creator_session_for_ref(&reference.name).map(str::to_owned)
                         })
                         .collect::<std::collections::BTreeSet<_>>()
                 })
@@ -1012,6 +1010,50 @@ impl LocalService {
                 false,
             )),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(ServiceError::new(
+                "storage_error",
+                "The archive destination could not be inspected.",
+                true,
+            )
+            .with_diagnostic(error.to_string())),
+        }
+    }
+
+    /// Report whether `archive_name` is free in the server-owned archive root,
+    /// using the same no-follow existence test as
+    /// [`Self::validate_archive_export_request`].
+    ///
+    /// This is advisory, for suggesting a name before a request is made: the
+    /// export request and Core's no-replace publication still check the name
+    /// again, so a name taken in between is refused rather than replaced. A
+    /// root that is missing, or is no longer a real directory, is an error
+    /// rather than a sign that every name is free.
+    pub fn archive_name_available(&self, archive_name: &str) -> Result<bool, ServiceError> {
+        if !is_slug(archive_name) {
+            return Ok(false);
+        }
+        let archive_root = self.archive_root.as_ref().ok_or_else(|| {
+            ServiceError::new(
+                "service_unavailable",
+                "Archive export is unavailable because no archive root is configured.",
+                false,
+            )
+        })?;
+        let root_unavailable = || {
+            ServiceError::new(
+                "storage_error",
+                "The server-owned archive root is not an accessible directory.",
+                true,
+            )
+        };
+        match fs::symlink_metadata(archive_root) {
+            Ok(metadata) if metadata.file_type().is_dir() => {}
+            Ok(_) => return Err(root_unavailable()),
+            Err(error) => return Err(root_unavailable().with_diagnostic(error.to_string())),
+        }
+        match fs::symlink_metadata(archive_root.join(archive_name)) {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
             Err(error) => Err(ServiceError::new(
                 "storage_error",
                 "The archive destination could not be inspected.",
@@ -3105,6 +3147,21 @@ fn discover_sessions(
     )
 }
 
+/// Return the creator session that a Ref belongs to, using the Ref grammar of
+/// the dashboard listing and of creator publication.
+///
+/// Creator publication refuses a session name while either its proposal or
+/// its decision Ref exists, so every name returned here for a captured Ref
+/// snapshot is already used. This is an advisory read of one snapshot: a name
+/// reserved by an in-flight upload has no Ref yet, and the write path remains
+/// the authority on whether a name is free.
+pub fn creator_session_for_ref(ref_name: &str) -> Option<&str> {
+    ref_name
+        .strip_prefix(CREATOR_PROPOSAL_REF_PREFIX)
+        .or_else(|| ref_name.strip_prefix(CREATOR_DECISION_REF_PREFIX))
+        .filter(|session| is_slug(session))
+}
+
 fn discover_dashboard_sessions(
     snapshot: &RefSnapshot,
 ) -> Result<Vec<CreatorSessionSummary>, ServiceError> {
@@ -3121,10 +3178,10 @@ fn discover_dashboard_sessions(
     // every unrelated session fail before the bounded overview can render.
     let mut sessions = BTreeMap::<String, Heads>::new();
     for reference in &snapshot.refs {
-        let (prefix, proposal) = if reference.name.starts_with("proposal/creator-agent/") {
-            ("proposal/creator-agent/", true)
-        } else if reference.name.starts_with("decision/creator/") {
-            ("decision/creator/", false)
+        let (prefix, proposal) = if reference.name.starts_with(CREATOR_PROPOSAL_REF_PREFIX) {
+            (CREATOR_PROPOSAL_REF_PREFIX, true)
+        } else if reference.name.starts_with(CREATOR_DECISION_REF_PREFIX) {
+            (CREATOR_DECISION_REF_PREFIX, false)
         } else {
             continue;
         };

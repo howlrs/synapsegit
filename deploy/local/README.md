@@ -272,6 +272,35 @@ Replacing or clearing a file, resetting the form, or leaving the page releases
 its preview URL. This preflight UI requires JavaScript and is included in the
 tagged v1.5.0 binary.
 
+### Suggested session and archive names
+
+In releases after v1.5.0, the Import form's session name and the Archive
+export form's archive name start with a suggested name that you can change.
+The session name is `session-YYYY-MM-DD-N` with the smallest `N` from 1 that
+no creator-session Ref in the project uses. The archive name is
+`<project key>-YYYY-MM-DD`, then `-2`, `-3`, and so on while an entry with that
+name exists directly under the archive root. A long project key is shortened,
+without a trailing hyphen, so the name fits 64 characters.
+
+The date is this device's date. The server never reads a date from the
+browser. It prepares one suggestion for each of yesterday, today, and tomorrow
+in UTC, which covers every time zone, and the page uses the one for the
+device's date while the field still holds the server's suggestion. If the
+device's date is none of those three, the field keeps the suggestion for
+today's UTC date. Session suggestions come from the Ref snapshot the page
+already reads. Archive suggestions only check whether each name exists, trying
+up to 100 names per date (300 in all). If every name for the device's date
+is taken, or the archive root cannot be checked, the field is empty and the
+hint is hidden.
+
+A suggestion is computed when the page loads and reserves nothing. If you type
+the name of a session in the project's session list (up to 200), the form says
+so and does not send it. The server still refuses a session or archive name
+that is already in use when you submit, and a taken archive name is reported
+as such in the form. The restore form's archive name stays empty; copy it from
+the Archives list. The derive and re-review forms and the Inbox session field
+are unchanged.
+
 ### Inspect image details before deciding (v0.8.1)
 
 ![Current and AI output in the actual localhost image comparison dialog](../../docs/assets/synapse-local/image-comparison.png)

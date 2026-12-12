@@ -8,14 +8,19 @@ use axum::http::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use serde::de::DeserializeOwned;
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+use std::time::SystemTime;
 use synapse_local_service::{
     ArchiveExportRequest, ArchiveRestoreRequest, ArchiveResultKind,
     BeginReuseCreatorSessionRequest, BeginStagedImportInboxRequest, CreatorDecisionRequest,
     CreatorDecisionResponse, CreatorImage, CreatorSessionState, HealthResponse, ImageRole,
     LocalService, OperationKind, OperationResult, OperationState, PresentationSidecarRequest,
     Problem as ServiceProblem, ProjectConfirmation, ReflogQuery, ServiceError,
+    creator_session_for_ref,
 };
 
+use crate::default_names::{DatedSuggestions, suggest_archive_name, suggest_session_name};
 use crate::i18n::{Locale, Messages};
 use crate::problem::problem_response;
 use crate::staging::{StagedCreatorUpload, StagedDerivedUpload};
@@ -1308,6 +1313,48 @@ async fn project_tab_page(
         .last_fsck
         .as_ref()
         .map_or(0, |result| result.issue_count);
+    // Suggested starting names are computed only for the tab that shows the
+    // form, one per UTC date around today (see `default_names`). The write
+    // paths still check every name.
+    let now = SystemTime::now();
+    let (session_names, listed_sessions) = if tab == "import" {
+        // Every creator Ref in the dashboard snapshot, plus the listed
+        // sessions, so no extra repository read is made.
+        let used = refs
+            .iter()
+            .filter_map(|reference| creator_session_for_ref(&reference.name))
+            .chain(sessions.iter().map(|session| session.session.as_str()))
+            .collect::<BTreeSet<_>>();
+        let names = DatedSuggestions::around(now, |date| {
+            Ok::<_, Infallible>(suggest_session_name(date, &used))
+        })
+        .unwrap_or_else(|never| match never {});
+        // Only the bounded list's names go to the browser for its
+        // already-used notice; the suggestion above checks every Ref.
+        let listed = sessions
+            .iter()
+            .map(|session| session.session.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        (names, listed)
+    } else {
+        (DatedSuggestions::default(), String::new())
+    };
+    let archive_names = if tab == "maintenance" && archive_export_supported {
+        let project_key = key.clone();
+        // Archives are server-wide, so the probe has no project gate key.
+        run_blocking(state.clone(), None, move |service| {
+            DatedSuggestions::around(now, |date| {
+                suggest_archive_name(&project_key, date, |name| {
+                    service.archive_name_available(name)
+                })
+            })
+        })
+        .await
+        .unwrap_or_default()
+    } else {
+        DatedSuggestions::default()
+    };
     let project_label = dashboard.status.project.display_label;
     let watermark = dashboard.status.snapshot.watermark;
     render_template(
@@ -1337,6 +1384,11 @@ async fn project_tab_page(
             refs: &refs,
             reflog: &reflog,
             sessions: &sessions,
+            session_default: &session_names.value,
+            session_defaults_by_date: &session_names.by_date_json(),
+            listed_sessions: &listed_sessions,
+            archive_default: &archive_names.value,
+            archive_defaults_by_date: &archive_names.by_date_json(),
         },
     )
 }

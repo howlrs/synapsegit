@@ -3,7 +3,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE, HOST, ORIGIN};
 use axum::http::{Request, StatusCode, header};
 use axum::response::Response;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,12 +24,15 @@ use crate::app::{
     MAX_CONCURRENT_CREATOR_UPLOADS, build_with_identity, civil_date_from_unix_days,
     monotonic_operation_timestamp,
 };
+use crate::default_names::{
+    DatedSuggestions, MAX_ARCHIVE_NAME_PROBES, suggest_archive_name, suggest_session_name, utc_date,
+};
 use crate::handlers::{
     MAX_DECISION_JSON_BYTES, ReuseRequest, decision_success_response, parse_json_object,
     run_blocking_after_acquire, valid_operation_id,
 };
 use crate::security::SecurityPolicy;
-use crate::staging::{MAX_CREATOR_FILE_BYTES, StagingDirectory};
+use crate::staging::{MAX_CREATOR_FILE_BYTES, StagingDirectory, is_session_slug};
 use crate::state::{
     AppState, BlockingGates, MAX_ACTIVE_OPERATIONS, MAX_BLOCKING_OPERATIONS,
     MAX_BLOCKING_OPERATIONS_PER_PROJECT, MAX_OPERATION_ENTRIES, OperationRegistry,
@@ -541,10 +544,14 @@ fn multipart_body(boundary: &str, parts: &[(&str, &str, &[u8])]) -> Vec<u8> {
 }
 
 fn valid_creator_multipart(boundary: &str) -> Vec<u8> {
+    creator_multipart(boundary, "web-review")
+}
+
+fn creator_multipart(boundary: &str, session: &str) -> Vec<u8> {
     multipart_body(
         boundary,
         &[
-            ("session", "text/plain; charset=utf-8", b"web-review"),
+            ("session", "text/plain; charset=utf-8", session.as_bytes()),
             (
                 "subject_label",
                 "text/plain; charset=utf-8",
@@ -3925,4 +3932,424 @@ async fn incomplete_session_keeps_refs_and_heads_under_technical_details() {
     }
     assert!(visible.contains("記録を自動で書き換えたり削除したりはしません。"));
     assert!(visible.contains("自動再開"));
+}
+
+#[test]
+fn default_name_dates_use_the_utc_calendar_day() {
+    let at = |seconds| utc_date(UNIX_EPOCH + Duration::from_secs(seconds));
+    assert_eq!(at(0).as_deref(), Some("1970-01-01"));
+    assert_eq!(at(951_825_600).as_deref(), Some("2000-02-29"));
+    assert_eq!(at(1_797_119_999).as_deref(), Some("2026-12-12"));
+    assert_eq!(at(1_797_120_000).as_deref(), Some("2026-12-13"));
+    assert_eq!(at(253_402_300_799).as_deref(), Some("9999-12-31"));
+    assert_eq!(at(253_402_300_800), None);
+}
+
+#[test]
+fn suggested_session_names_skip_every_used_name() {
+    let date = "2026-12-12";
+    assert_eq!(
+        suggest_session_name(date, &BTreeSet::new()).as_deref(),
+        Some("session-2026-12-12-1")
+    );
+    let used = BTreeSet::from([
+        "session-2026-12-12-1",
+        "session-2026-12-12-3",
+        "session-2026-12-11-2",
+    ]);
+    assert_eq!(
+        suggest_session_name(date, &used).as_deref(),
+        Some("session-2026-12-12-2")
+    );
+    // More used names than the 200-row session list still yield a free name.
+    let used = (1..=250)
+        .map(|sequence| format!("session-{date}-{sequence}"))
+        .collect::<Vec<_>>();
+    let used = used.iter().map(String::as_str).collect::<BTreeSet<_>>();
+    assert_eq!(
+        suggest_session_name(date, &used).as_deref(),
+        Some("session-2026-12-12-251")
+    );
+}
+
+#[test]
+fn suggested_archive_names_skip_existing_archives_and_fit_long_project_keys() {
+    let date = "2026-12-12";
+    let suggest = |key: &str, existing: &[&str]| {
+        suggest_archive_name::<()>(key, date, |name| Ok(!existing.contains(&name))).unwrap()
+    };
+    assert_eq!(suggest("demo", &[]).as_deref(), Some("demo-2026-12-12"));
+    assert_eq!(
+        suggest("demo", &["demo-2026-12-12"]).as_deref(),
+        Some("demo-2026-12-12-2")
+    );
+    assert_eq!(
+        suggest("demo", &["demo-2026-12-12", "demo-2026-12-12-2"]).as_deref(),
+        Some("demo-2026-12-12-3")
+    );
+
+    // The longest project key is shortened to make room for the date, and a
+    // hyphen left at the cut is dropped instead of doubled.
+    let long_key = format!("{}-{}", "a".repeat(52), "b".repeat(11));
+    assert_eq!(long_key.len(), 64);
+    let first = suggest(&long_key, &[]).unwrap();
+    assert_eq!(first, format!("{}-2026-12-12", "a".repeat(52)));
+    let second = suggest(&long_key, &[first.as_str()]).unwrap();
+    assert!(second.ends_with("-2026-12-12-2"), "{second}");
+    for name in [&first, &second] {
+        assert!(is_session_slug(name), "{name}");
+        assert!(!name.contains("--"), "{name}");
+    }
+
+    let mut probes = 0;
+    assert_eq!(
+        suggest_archive_name::<()>("demo", date, |_| {
+            probes += 1;
+            Ok(false)
+        }),
+        Ok(None)
+    );
+    assert_eq!(probes, MAX_ARCHIVE_NAME_PROBES);
+    assert_eq!(
+        suggest_archive_name("demo", date, |_| Err("storage_error")),
+        Err("storage_error")
+    );
+}
+
+/// The value of attribute `name` on the `<input>` whose start tag contains
+/// `marker`, with the HTML escapes used by the templates undone.
+fn input_attribute(html: &str, marker: &str, name: &str) -> Option<String> {
+    let at = html.find(marker)?;
+    let start = html[..at].rfind("<input")?;
+    let tag = &html[start..start + html[start..].find('>')?];
+    let value = tag
+        .split(&format!(" {name}=\""))
+        .nth(1)?
+        .split('"')
+        .next()?;
+    Some(
+        value
+            .replace("&quot;", "\"")
+            .replace("&#34;", "\"")
+            .replace("&#39;", "'")
+            .replace("&amp;", "&"),
+    )
+}
+
+fn input_value(html: &str, marker: &str) -> Option<String> {
+    input_attribute(html, marker, "value")
+}
+
+/// The dated suggestions the page script chooses from.
+fn defaults_by_date(html: &str, marker: &str) -> BTreeMap<String, Option<String>> {
+    let json = input_attribute(html, marker, "data-defaults-by-date").unwrap();
+    if json.is_empty() {
+        return BTreeMap::new();
+    }
+    serde_json::from_str(&json).unwrap()
+}
+
+/// Yesterday, today, and tomorrow as UTC dates.
+fn utc_dates_around_today() -> Vec<String> {
+    let now = std::time::SystemTime::now();
+    let day = Duration::from_secs(86_400);
+    [now - day, now, now + day]
+        .into_iter()
+        .map(|time| utc_date(time).unwrap())
+        .collect()
+}
+
+async fn ok_page_html(app: &Router, path: &str, cookie: Option<&str>) -> String {
+    let mut builder = request(path);
+    if let Some(cookie) = cookie {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let response = app
+        .clone()
+        .oneshot(builder.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{path}");
+    let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
+const SESSION_INPUT: &str = "id=\"creator-session\"";
+const ARCHIVE_INPUT: &str = "id=\"archive-export-name\"";
+const JA_DEFAULT_HINT: &str = "提案された名前は、この端末の日付をもとに作られ、このページを開いた時点で使われていなかった名前です。変更できます。";
+const EN_DEFAULT_HINT: &str = "The suggested name uses this device&#39;s date and was unused when this page loaded. You can change it.";
+
+#[test]
+fn dated_suggestions_cover_the_utc_days_around_now() {
+    // 2026-12-12T12:00:00Z
+    let now = UNIX_EPOCH + Duration::from_secs(1_797_076_800);
+    let suggestions = DatedSuggestions::around(now, |date| {
+        Ok::<_, ()>(suggest_session_name(
+            date,
+            &BTreeSet::from(["session-2026-12-12-1"]),
+        ))
+    })
+    .unwrap();
+    assert_eq!(suggestions.value, "session-2026-12-12-2");
+    assert_eq!(
+        suggestions.by_date,
+        BTreeMap::from([
+            (
+                "2026-12-11".to_owned(),
+                Some("session-2026-12-11-1".to_owned())
+            ),
+            (
+                "2026-12-12".to_owned(),
+                Some("session-2026-12-12-2".to_owned())
+            ),
+            (
+                "2026-12-13".to_owned(),
+                Some("session-2026-12-13-1".to_owned())
+            ),
+        ])
+    );
+    assert_eq!(
+        suggestions.by_date_json(),
+        r#"{"2026-12-11":"session-2026-12-11-1","2026-12-12":"session-2026-12-12-2","2026-12-13":"session-2026-12-13-1"}"#
+    );
+
+    // A date whose names are all taken stays in the map as null, so the page
+    // can tell it from a date outside these three days.
+    let partial = DatedSuggestions::around(now, |date| {
+        Ok::<_, ()>((date != "2026-12-12").then(|| format!("demo-{date}")))
+    })
+    .unwrap();
+    assert_eq!(partial.value, "");
+    assert_eq!(
+        partial.by_date_json(),
+        r#"{"2026-12-11":"demo-2026-12-11","2026-12-12":null,"2026-12-13":"demo-2026-12-13"}"#
+    );
+    assert!(DatedSuggestions::around(now, |_| Err::<Option<String>, _>("storage_error")).is_err());
+    assert_eq!(DatedSuggestions::default().by_date_json(), "");
+}
+
+#[tokio::test]
+async fn import_form_suggests_an_unused_session_name_that_can_be_submitted_unchanged() {
+    let (_directory, app) = test_app();
+    let dates = utc_dates_around_today();
+    let date = dates[1].clone();
+
+    let empty = ok_page_html(&app, "/projects/demo/import", None).await;
+    let first = input_value(&empty, SESSION_INPUT).unwrap();
+    assert!(empty.contains("data-listed-sessions=\"\""));
+    assert!(empty.contains(JA_DEFAULT_HINT));
+    assert!(empty.contains("creator-session-default-hint creator-session-exists"));
+    assert!(!empty.contains("first-review"));
+    let by_date = defaults_by_date(&empty, SESSION_INPUT);
+
+    let boundary = "synapse-default-session-boundary";
+    let upload = |session: String| {
+        let app = app.clone();
+        async move {
+            app.oneshot(unsafe_api_request(
+                "/api/v1/projects/demo/creator-sessions",
+                format!("multipart/form-data; boundary={boundary}"),
+                Body::from(creator_multipart(boundary, &session)),
+            ))
+            .await
+            .unwrap()
+        }
+    };
+    let created = upload(first.clone()).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let next = ok_page_html(&app, "/projects/demo/import", None).await;
+    let second = input_value(&next, SESSION_INPUT).unwrap();
+    assert_ne!(second, first);
+    assert!(next.contains(&format!("data-listed-sessions=\"{first}\"")));
+    // The server stays authoritative: the used name is still refused.
+    assert_problem(
+        upload(first.clone()).await,
+        StatusCode::CONFLICT,
+        "creator_session_exists",
+    )
+    .await;
+    assert_eq!(upload(second.clone()).await.status(), StatusCode::CREATED);
+
+    let english = ok_page_html(&app, "/projects/demo/import", Some("synapse_local_lang=en")).await;
+    assert!(english.contains(EN_DEFAULT_HINT));
+
+    // Exact names need one UTC date across the requests above.
+    if utc_dates_around_today() == dates {
+        assert_eq!(first, format!("session-{date}-1"));
+        assert_eq!(
+            by_date,
+            dates
+                .iter()
+                .map(|date| (date.clone(), Some(format!("session-{date}-1"))))
+                .collect::<BTreeMap<_, _>>()
+        );
+        assert_eq!(second, format!("session-{date}-2"));
+        assert_eq!(
+            input_value(&english, SESSION_INPUT),
+            Some(format!("session-{date}-3"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn session_suggestion_avoids_sessions_outside_the_listed_two_hundred() {
+    let (directory, app, _fixture) = test_app_with_creator("Many sessions");
+    let dates = utc_dates_around_today();
+    let date = dates[1].clone();
+    let taken = format!("session-{date}-1");
+    // Point Refs at an existing decision Commit: the listing is Ref-shaped,
+    // so this creates rows without running 200 creator sessions. The taken
+    // name is written first, so 200 newer rows push it out of the list.
+    let mut repository = synapse_core::Repository::open(directory.0.join("repository")).unwrap();
+    let head = repository
+        .refs()
+        .get("decision/creator/render-session")
+        .unwrap()
+        .unwrap()
+        .head;
+    let names = std::iter::once(taken.clone())
+        .chain((0..200).map(|index| format!("filler-{index:03}")))
+        .collect::<Vec<_>>();
+    // Strictly increasing times as well as event order: the taken name is
+    // the oldest of these rows, whichever the listing sorts by.
+    for (index, name) in (0_i64..).zip(&names) {
+        repository
+            .update_ref(synapse_sqlite::RefUpdate {
+                ref_name: &format!("decision/creator/{name}"),
+                expected_head: None,
+                new_head: &head,
+                metadata: synapse_sqlite::ReflogMetadata::at(1_000 + index),
+            })
+            .unwrap();
+    }
+    drop(repository);
+
+    let page = ok_page_html(&app, "/projects/demo/import", None).await;
+    let listed = input_attribute(&page, SESSION_INPUT, "data-listed-sessions").unwrap();
+    let listed = listed.split(' ').collect::<BTreeSet<_>>();
+    assert_eq!(listed.len(), 200);
+    assert!(!listed.contains(taken.as_str()));
+    let suggested = input_value(&page, SESSION_INPUT).unwrap();
+    assert_ne!(suggested, taken);
+    if utc_dates_around_today() == dates {
+        assert_eq!(suggested, format!("session-{date}-2"));
+    }
+}
+
+#[tokio::test]
+async fn export_form_suggests_an_unused_archive_name_and_restore_has_no_fixed_date() {
+    let (_directory, app, archive_root) = test_app_with_archive_root();
+    let dates = utc_dates_around_today();
+    let date = dates[1].clone();
+
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
+    let first = input_value(&page, ARCHIVE_INPUT).unwrap();
+    let by_date = defaults_by_date(&page, ARCHIVE_INPUT);
+    assert!(!page.contains("nightly-2026-08-26"));
+    assert!(page.contains(JA_DEFAULT_HINT));
+    // The export field is labelled by its own label; the hints describe it.
+    assert!(page.contains("<label for=\"archive-export-name\">"));
+    assert_eq!(
+        input_attribute(&page, ARCHIVE_INPUT, "aria-describedby").as_deref(),
+        Some("archive-export-name-hint archive-export-name-default-hint")
+    );
+    // The restore input is left for the person to fill from the Archives list.
+    let restore = &page[page.find("data-archive-restore=\"true\"").unwrap()..];
+    let restore_tag = &restore[restore.find("name=\"archive_name\"").unwrap()..];
+    let restore_tag = &restore_tag[..restore_tag.find('>').unwrap()];
+    assert!(!restore_tag.contains("value=") && !restore_tag.contains("placeholder="));
+
+    let start = app
+        .clone()
+        .oneshot(unsafe_api_request(
+            "/api/v1/projects/demo/archive-exports",
+            "application/json",
+            Body::from(format!(
+                r#"{{"archive_name":"{first}","confirm_project_key":"demo"}}"#
+            )),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::ACCEPTED);
+    let start = to_bytes(start.into_body(), 64 * 1024).await.unwrap();
+    let accepted: serde_json::Value = serde_json::from_slice(&start).unwrap();
+    let terminal = wait_for_terminal_operation(&app, accepted["poll_path"].as_str().unwrap()).await;
+    assert_eq!(terminal["state"], "succeeded");
+    assert!(archive_root.join(&first).join("manifest.json").is_file());
+
+    // Any existing entry, including a plain file, makes a name unavailable,
+    // matching the export's own no-replace check.
+    let second = input_value(
+        &ok_page_html(&app, "/projects/demo/maintenance", None).await,
+        ARCHIVE_INPUT,
+    )
+    .unwrap();
+    assert_ne!(second, first);
+    fs::write(archive_root.join(&second), b"not an archive").unwrap();
+    let third = input_value(
+        &ok_page_html(&app, "/projects/demo/maintenance", None).await,
+        ARCHIVE_INPUT,
+    )
+    .unwrap();
+    assert_ne!(third, second);
+    assert_ne!(third, first);
+
+    if utc_dates_around_today() == dates {
+        assert_eq!(
+            by_date,
+            dates
+                .iter()
+                .map(|date| (date.clone(), Some(format!("demo-{date}"))))
+                .collect::<BTreeMap<_, _>>()
+        );
+        assert_eq!(first, format!("demo-{date}"));
+        assert_eq!(second, format!("demo-{date}-2"));
+        assert_eq!(third, format!("demo-{date}-3"));
+    }
+}
+
+#[tokio::test]
+async fn export_form_without_a_usable_suggestion_renders_an_empty_name_and_no_hint() {
+    let (_directory, app, archive_root) = test_app_with_archive_root();
+    let assert_no_value = |page: &str| {
+        assert_eq!(input_value(page, ARCHIVE_INPUT).as_deref(), Some(""));
+        assert!(page.contains(
+            "<span id=\"archive-export-name-default-hint\" class=\"field__hint\" hidden>"
+        ));
+        assert_eq!(
+            input_attribute(page, ARCHIVE_INPUT, "aria-describedby").as_deref(),
+            Some("archive-export-name-hint")
+        );
+    };
+
+    // Every candidate name for all three dates is taken: each date is sent
+    // as null, so the page can tell it from a date it was not given.
+    let dates = utc_dates_around_today();
+    for date in &dates {
+        for sequence in 1..=MAX_ARCHIVE_NAME_PROBES {
+            let name = if sequence == 1 {
+                format!("demo-{date}")
+            } else {
+                format!("demo-{date}-{sequence}")
+            };
+            fs::write(archive_root.join(name), b"taken").unwrap();
+        }
+    }
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
+    if utc_dates_around_today() == dates {
+        assert_no_value(&page);
+        assert_eq!(
+            defaults_by_date(&page, ARCHIVE_INPUT),
+            dates.iter().map(|date| (date.clone(), None)).collect()
+        );
+    }
+
+    // A missing archive root suggests nothing rather than every name.
+    fs::remove_dir_all(&archive_root).unwrap();
+    let page = ok_page_html(&app, "/projects/demo/maintenance", None).await;
+    assert_no_value(&page);
+    assert!(defaults_by_date(&page, ARCHIVE_INPUT).is_empty());
 }

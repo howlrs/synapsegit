@@ -139,6 +139,7 @@ const MESSAGE_ENTRIES = [
   ["restore.notStarted", "Archive restoreは開始されませんでした。", "The archive restore was not started."],
   ["export.confirm", "新しいarchive “{name}” を作成します。既存archiveは上書きされません。続行しますか？", "This creates the new archive “{name}”. Existing archives are not overwritten. Continue?"],
   ["export.notStarted", "Archive exportは開始されませんでした。", "The archive export was not started."],
+  ["export.nameExists", "同じ名前のアーカイブが既にあります。新しい名前を指定してください。", "An archive with this name already exists. Use a new name."],
   ["fsck.confirm", "Read-only fsckを開始します。大きなrepositoryでは完了まで時間がかかる場合があります。続行しますか？", "This starts a read-only fsck. It can take a while on a large repository. Continue?"],
   ["fsck.notStarted", "Integrity checkは開始されませんでした。", "The integrity check was not started."],
   ["decision.receiptInvalid", "記録済みcreator receiptが不正です。", "The committed creator receipt is invalid."],
@@ -1053,6 +1054,21 @@ export function enhanceCreatorUploads(root = document) {
         field.status.textContent = t("upload.previewFailed");
       }
     };
+    const session = form.elements.namedItem("session");
+    const sessionExists = form.querySelector("[data-creator-session-exists]");
+    // Names of the sessions listed when the page loaded. A match is certain
+    // to be refused, so it blocks submission; a miss proves nothing, and the
+    // server's own check remains authoritative.
+    const listedSessions = new Set(session instanceof HTMLInputElement ? (session.dataset.listedSessions || "").split(" ").filter(Boolean) : []);
+    const updateSession = () => {
+      if (!(session instanceof HTMLInputElement) || !(sessionExists instanceof HTMLElement)) return;
+      const error = listedSessions.has(session.value) ? t("error.code.creator_session_exists") : "";
+      session.setCustomValidity(error);
+      if (error) session.setAttribute("aria-invalid", "true");
+      else session.removeAttribute("aria-invalid");
+      sessionExists.textContent = error;
+      sessionExists.hidden = !error;
+    };
     const updateText = () => {
       for (const counter of form.querySelectorAll("[data-creator-text-count]")) {
         const name = counter.dataset.creatorTextCount;
@@ -1060,12 +1076,20 @@ export function enhanceCreatorUploads(root = document) {
         const limit = CREATOR_TEXT_FIELDS.get(name);
         updateUtf8Counter(input, counter, limit);
       }
+      updateSession();
     };
     const refresh = () => {
       active = true;
       updateText();
       for (const field of fields) void update(field);
     };
+    // A page restored from the back-forward cache still shows the name it
+    // just used; mark the session the server created so it cannot be sent
+    // again unchanged.
+    form.addEventListener("synapse:api-success", (event) => {
+      const created = event.detail?.data?.session;
+      if (typeof created === "string") listedSessions.add(created);
+    });
     for (const field of fields) {
       field.input.addEventListener("change", () => void update(field));
       field.clear.addEventListener("click", () => {
@@ -1364,6 +1388,17 @@ function operationFailureMessage(problem) {
   return problemMessage(problem?.code, detail);
 }
 
+// The export request itself is validated before any job is queued, and that
+// validation answers `archive_invalid` only when the name already exists.
+// Failures of the queued job arrive through polling as other error types.
+function archiveExportNameExists(form, error) {
+  return form.dataset.confirmMaintenance === "archive-export"
+    && error instanceof SynapseApiError
+    && error.problem !== null
+    && error.status === 409
+    && error.code === "archive_invalid";
+}
+
 function publicErrorMessage(error) {
   if (error instanceof SynapseApiError) {
     return problemMessage(error.problem ? error.code : null, error.serverDetail, error.status);
@@ -1545,7 +1580,7 @@ export async function submitEnhancedForm(event) {
     }
   } catch (error) {
     hideRestoreSuccessLink(form);
-    setStatus(form, publicErrorMessage(error), "error");
+    setStatus(form, archiveExportNameExists(form, error) ? t("export.nameExists") : publicErrorMessage(error), "error");
     form.dispatchEvent(
       new CustomEvent("synapse:api-error", {
         bubbles: true,
@@ -1909,9 +1944,51 @@ function localizeRecordedTimes() {
   }
 }
 
+function localDateKey(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// The server suggests a name for each UTC date around today, with null for a
+// date whose names are all taken, and renders the one for today's UTC date.
+// Use the entry for this device's date instead, but only while the field
+// still holds the server-rendered value. A device date outside those three
+// days keeps the UTC suggestion.
+export function applyDeviceDateDefaults(root = document, today = localDateKey()) {
+  for (const input of root.querySelectorAll("input[data-defaults-by-date]")) {
+    if (!(input instanceof HTMLInputElement) || !input.dataset.defaultsByDate) continue;
+    if (input.value !== input.defaultValue) continue;
+    let suggestions;
+    try {
+      suggestions = JSON.parse(input.dataset.defaultsByDate);
+    } catch {
+      continue;
+    }
+    if (!suggestions || typeof suggestions !== "object" || !Object.hasOwn(suggestions, today)) continue;
+    const name = suggestions[today];
+    if (name !== null && (typeof name !== "string" || !CREATOR_SESSION_SLUG.test(name))) continue;
+    // Keep a form reset on the same choice.
+    input.defaultValue = name ?? "";
+    input.value = name ?? "";
+    showDefaultNameHint(root, input, name !== null);
+  }
+}
+
+function showDefaultNameHint(root, input, shown) {
+  const id = input.dataset.defaultHint;
+  const hint = id ? root.getElementById?.(id) : null;
+  if (!id || !(hint instanceof HTMLElement)) return;
+  hint.hidden = !shown;
+  // The hint follows the field's own hint, before any error notice.
+  const ids = (input.getAttribute("aria-describedby") || "").split(/\s+/u).filter((token) => token && token !== id);
+  if (shown) ids.splice(Math.min(1, ids.length), 0, id);
+  input.setAttribute("aria-describedby", ids.join(" "));
+}
+
 function start() {
   document.documentElement.classList.add("has-js");
   preserveLanguageSwitchQuery();
+  applyDeviceDateDefaults();
   localizeRecordedTimes();
   enhancePresentationForm();
   enhanceCreatorPins();

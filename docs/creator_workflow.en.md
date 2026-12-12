@@ -36,6 +36,12 @@ and exactly three files: Original, Current, and an AI-attributed output. The
 output is a file you supply. SynapseGit does not call a model or verify that a
 model generated it. Selecting a file does not upload it.
 
+In releases after v1.5.0, the session name starts as an unused
+`session-YYYY-MM-DD-N` built from this device's date, and you can change it.
+If you type the name of a session in the project's session list, the form
+tells you before anything is sent. The server still refuses a name that is
+already in use when you submit.
+
 You may add a user-declared tool, generation model, prompt, and creative
 intent before creating the Proposal. **Tool used** and **Generation model**
 are shown side by side without expanding anything; open **Prompt and intent
