@@ -47,16 +47,19 @@ invocation、remote publish、durable identity／ACL、multi-process linearizabi
 - complete Creator sessionの**非公開の記録を保存（JSON）**。操作時に既存の認証付きsession detailを改めて検証して取得し、`{"state":"complete","report":{...}}`を非公開JSONとして保存する。pending／incompleteには表示せず、再取得した記録の検証に失敗した場合は保存しない。理由、`generation_note`、annotation／pin、internal ID、source lineageを含み得るため、public bundleやrepository backupとは別であり、CLI JSON documentと交換可能ではない
 - `creator-run --generation-note-file`によるprivate・user-declared生成メモの記録。通常archive／local reportには残るが、public bundleへは出力しない
 - project、session、evidence、画像を読むloopback-only localhost UI
+- v1.5.0より新しいbuildの`synapse serve`／`synapse-local`は、`--open`で表示したloopback originを既定のブラウザ（macOS `open`、Linux `xdg-open`）で開き、開けない場合はURLを示してserveを続ける。`--project`なしの起動では次の操作を案内し、exit code 1は維持する。project登録の保存は未実装
 - header選択式の日本語・英語localhost UI。選択はbrowser cookieに保持し、対応する`Accept-Language`、日本語の順で解決する。利用者入力・保存済みtext、API identifier、error codeは翻訳しない
 - pending／complete sessionで、表示可能な2画像の選択、全体表示／100%／200%拡大、同寸法画像の重ね表示と0〜100%の不透明度、keyboard操作、狭い画面の縦配置を提供するread-only比較ビュー（位置合わせ・差分解析は行わない）
 - プロジェクト画面では未検証のbounded（最大200件）セッション概要をレビュー待ち優先・最近のRef更新順で表示し、状態／判断で絞り込める。概要にはSubject、Creator、判断、ordering time／time basis、派生元を含み、理由本文は表示しない
 - 一覧外のsessionは、JavaScriptを有効にした**名前でセッションを開く**で完全一致の名前から開ける。1〜64文字の小文字開始の英数字・ハイフンだけを受けるcase-sensitive strict slugであり、検索や一覧の上限拡大ではない。存在しない名前は既存のsession-not-found errorになる
 - 完了セッションには派生先への逆リンクを表示し、取り込みとセッション一覧を保守操作より先に配置する。fsck／archive操作の確認強度は変更しない
+- v1.5.0より後のリリースでは、同じOriginal／Currentを記録したセッションのAI outputを並べる読み取り専用の候補比較ページをセッション画面から開ける（[#179](https://github.com/howlrs/synapsegit/issues/179)、[#162](https://github.com/howlrs/synapsegit/issues/162)の決定）。まとめ方は未検証の概要で、セッション一覧と同じ最大200件を比べて最大6件を表示する。記録・schema・OIDを変えず、自動選択・既定の判断・位置合わせや差分解析は行わず、判断は各セッションで行う
 - boundedな三file importとsame-process Human reviewを行うlocalhost creator UI
 - 任意の`--import-root PROJECT=INBOX`で有効になる、script出力のboundedな確認・一時保持・明示的な新規Proposal取り込み。CLIの`synapse inbox put`は、repositoryを開かず判断も記録せずに、この形式の候補を書き出す（AIエージェント経由の既定の経路）
 - 検証済みの中断Proposal／完了Deferから3画像を引き継ぎ、元の判断を変更せず別sessionで再レビューする操作
 - CLIの`creator-run`は取り込みとHuman Decisionを別実行へ分けず、同一processのone-shot authorityで一回だけ判断する。候補の事前確認はInbox、再検討はlocalhostの新session再レビューを使う
 - v0.8.0の取り込み前ローカル画像プレビュー、サイズ・選択数表示、ファイル解除、UTF-8バイト上限の即時feedback、送信中の入力固定
+- v1.5.0より後のリリースでは、取り込みのセッション名とarchive書き出しの名前に、この端末の日付から作った未使用の名前を提案する（[#156](https://github.com/howlrs/synapsegit/issues/156)）。名前は変更でき、使用中の名前はserverが拒否する
 - v0.8.0のadopt／reject／deferの結果説明・確認、理由のUTF-8バイト数feedback、送信中の入力固定と、完了画面での記録された理由の表示（判断の変更・再開は不可）
 - current creator Ref／headと推奨actionを表示するread-only incomplete-session diagnostics
 - exact project確認、server-fixed limit、process-local job pollingを持つlocalhost `fsck` UI

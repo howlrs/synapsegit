@@ -332,6 +332,8 @@ message_section! {
         project_ready: "利用可能", "Available";
         project_empty_restore_target: "空の復元先", "Empty restore target";
         project_unavailable: "利用不可", "Unavailable";
+        archive_valid: "目録は正常", "valid";
+        archive_invalid: "目録に問題あり", "invalid";
         archive_staging_or_unknown: "作成途中または不明", "Being written or unknown";
     }
 }
@@ -373,6 +375,7 @@ message_section! {
         upload_busy: "ファイルを取り込み、提案を記録しています…", "Importing the files and recording the proposal…";
         upload_success: "提案を記録しました。レビュー画面へ移動します。", "Proposal recorded. Opening the review page.";
         session_hint: "小文字英数字とハイフン、1–64文字。新しい名前で作成します。", "Lowercase letters, digits, and hyphens; 1–64 characters. Use a new name.";
+        default_name_hint: "提案された名前は、この端末の日付をもとに作られ、このページを開いた時点で使われていなかった名前です。変更できます。", "The suggested name uses this device's date and was unused when this page loaded. You can change it.";
         creator_name_hint: "UTF-8で300 bytes以内。", "Up to 300 UTF-8 bytes.";
         subject_hint: "UTF-8で500 bytes以内。", "Up to 500 UTF-8 bytes.";
         preview_note: "ローカルプレビューです。ファイルを選ぶだけでは送信・保存されません。Original／Current／AI outputの取り違えがないか確認してください。", "Local preview only. Choosing a file does not send or save it. Check that Original, Current, and AI output are not mixed up.";
@@ -407,7 +410,7 @@ message_section! {
         fsck_verified_objects: "確認したデータ: ", "Stored items checked: ";
         fsck_issues: " · 問題: ", " · Issues: ";
         fsck_busy: "整合性の確認を開始しています…", "Starting the integrity check…";
-        confirm_key_before: "確認のため project key ", "To confirm, type the project key ";
+        confirm_key_before: "確認のためプロジェクトキー ", "To confirm, type the project key ";
         confirm_key_after: " を入力", "";
         fsck_submit: "整合性を確認する（読み取りのみ）", "Check integrity (read-only)";
         fsck_hint: "処理はバックグラウンドで実行します。履歴や保存データを変更しません。", "It runs in the background and does not change history or stored data.";
@@ -431,7 +434,7 @@ message_section! {
         restore_warning_after: "で確認してください。", ".";
         restore_busy: "アーカイブの復元を開始しています…", "Starting the archive restore…";
         restore_name_hint: "アーカイブ一覧の名前を小文字のまま入力してください。", "Type the name from the Archives list, in lowercase.";
-        restore_confirm_before: "確認のため復元先の project key ", "To confirm, type the restore target's project key ";
+        restore_confirm_before: "確認のため復元先のプロジェクトキー ", "To confirm, type the restore target's project key ";
         restore_confirm_after: " を入力", "";
         restore_empty_check: "このプロジェクトに既存の履歴がないことを確認しました。", "I have confirmed that this project has no existing history.";
         restore_submit: "アーカイブを復元", "Restore archive";
@@ -521,6 +524,7 @@ message_section! {
         note_heading: "提案の生成メモ", "Proposal generation note";
         note_hint: "利用者が書き残した非公開のメモです。モデルが動いたことや、作者が誰かの証明ではありません。通常のアーカイブには含まれます。", "A private note written by the user. It does not prove that a model ran or who the author is. It is included in normal archives.";
         no_note: "生成メモなし", "No generation note";
+        note_unavailable: "生成メモを取得できませんでした。", "The generation note could not be loaded.";
         images_heading: "画像と出力", "Images and output";
         images_help: "画像は、確認済みのこのセッションの記録から読み込みます。", "The images are loaded from this session's verified record.";
         compare_open: "画像を拡大して比較", "Compare images at full size";
@@ -636,6 +640,23 @@ message_section! {
 }
 
 message_section! {
+    /// Side-by-side display of sessions that record the same references.
+    Candidates {
+        page_title: "候補を並べて比較", "Compare candidates";
+        intro: "同じOriginalとCurrentを記録したセッションのAI outputを、その共通の参照画像と並べて表示します。表示だけの画面で、記録は変更しません。", "Shows the AI outputs of sessions that record the same Original and Current, next to those shared reference images. This page only displays them and changes no records.";
+        unverified: "どのセッションを並べるかは、セッション一覧と同じ概要から、記録されたOriginalとCurrentの識別子が同じものを選んでいます。この選び方は検証していません。画像は、それぞれのセッションの記録を確認してから読み込みます。", "Which sessions appear together is chosen from the same overview as the session list, by matching the Original and Current identifiers they record. That choice is not verified. Each image is loaded after its own session's record is checked.";
+        decide_each: "採用・不採用・保留は、各セッションの画面で1件ずつ記録します。この画面は候補を自動で選ばず、記録を変更せず、位置合わせや差分解析も行いません。", "Record Adopt, Reject, or Defer on each session's own page, one at a time. This page does not pick a candidate, changes no records, and performs no registration or difference analysis.";
+        references_unavailable: "このセッションのOriginalとCurrentを概要から読み取れないため、候補をまとめられませんでした。セッションを開いて詳細を確認してください。", "The Original and Current of this session could not be read from the overview, so no candidates were grouped. Open the session to check its details.";
+        candidates_heading: "参照画像と候補", "References and candidates";
+        candidates_help: "画像は表示位置に近づいたときに読み込みます。開いたセッションの候補を先頭に、レビュー待ち、履歴の更新が新しい順に並べます。", "Images load as they come into view. The opened session's candidate comes first, then sessions awaiting review, then the most recently updated.";
+        reference_eyebrow: "共通の参照画像", "Shared reference";
+        opened_session: "開いたセッション", "Opened session";
+        none_found: "同じOriginalとCurrentを記録した他のセッションは見つかりませんでした。", "No other session with the same Original and Current was found.";
+        noscript: "画像の表示にはJavaScriptが必要です。セッション名から各セッションを開けます。", "Showing the images requires JavaScript. You can still open each session from its name.";
+    }
+}
+
+message_section! {
     /// Author-supplied public presentation sidecar form.
     Presentation {
         page_title: "公開用の制作ノート", "Public production notes";
@@ -664,9 +685,9 @@ message_section! {
         download: "説明文ファイルを書き出す", "Export the description file";
         next_heading: "次の手順：bundleを生成・検証する", "Next: generate and verify the bundle";
         next_help: "ダウンロードはpresentation.tomlの作成だけです。画像・thumbnailを含めず、Coreの記録を書き換えません。外部への公開・共有も行いません。", "The download only creates presentation.toml. It contains no images or thumbnails, does not rewrite Core records, and does not publish or share anything externally.";
-        step_stop_writers: "localhostアプリを含むsourceへのwriterを停止し、checkpoint済みのsourceを用意します。", "Stop every writer to the source, including this localhost app, and prepare a checkpointed source.";
+        step_stop_writers: "このlocalhostアプリ（ターミナルでCtrl-C）も含め、sourceを使うSynapseGitをすべて停止します。", "Stop every SynapseGit process that uses the source, including this localhost app (press Ctrl-C in its terminal).";
         step_export: "既存CLIのsynapse-present exportで、ダウンロードしたファイルを--presentationに指定します。", "Run the existing CLI command synapse-present export with the downloaded file as --presentation.";
-        step_preview: "synapse-present previewで生成したbundleを検証します。read_only_source_busyの場合はwriter停止とcheckpointを確認してください。", "Verify the generated bundle with synapse-present preview. If it reports read_only_source_busy, check that writers are stopped and the source is checkpointed.";
+        step_preview: "synapse-present previewで生成したbundleを検証します。exportがread_only_source_busyを返した場合は、sourceを使うSynapseGitをすべて停止します。残ったrefs.sqlite3-wal・-shm・-journalは削除せず、refs.sqlite3とすべてのrefs.sqlite3-*ファイルを先に安全な場所へコピーしてから、Creator操作ガイドの「exportがrepositoryを使用中と報告したとき」に従ってください。", "Verify the generated bundle with synapse-present preview. If export reports read_only_source_busy, stop every SynapseGit process that uses the source. Do not delete a remaining refs.sqlite3-wal, -shm, or -journal file: copy refs.sqlite3 and every refs.sqlite3-* file somewhere safe first, then follow “If export says the repository is busy” in the Creator workflow guide.";
         step_share: "外部共有は生成物を確認した後の別操作です。", "Sharing externally is a separate step after you review the output.";
         example_intro: "実行例（SOURCE・BUNDLE・SESSIONは自分のローカルパスに置き換えます）：", "Example (replace SOURCE, BUNDLE, and SESSION with your own local values):";
     }
@@ -735,6 +756,7 @@ pub(crate) struct Messages {
     pub(crate) session: Session,
     pub(crate) derive: Derive,
     pub(crate) reuse: Reuse,
+    pub(crate) candidates: Candidates,
     pub(crate) presentation: Presentation,
     pub(crate) error: ErrorPage,
     pub(crate) values: Values,
@@ -750,6 +772,7 @@ static JA: Messages = Messages {
     session: Session::JA,
     derive: Derive::JA,
     reuse: Reuse::JA,
+    candidates: Candidates::JA,
     presentation: Presentation::JA,
     error: ErrorPage::JA,
     values: Values::JA,
@@ -765,6 +788,7 @@ static EN: Messages = Messages {
     session: Session::EN,
     derive: Derive::EN,
     reuse: Reuse::EN,
+    candidates: Candidates::EN,
     presentation: Presentation::EN,
     error: ErrorPage::EN,
     values: Values::EN,
@@ -854,6 +878,111 @@ impl Messages {
         match self.locale {
             Locale::Ja => format!("記録済み{role}"),
             Locale::En => format!("Recorded {role}"),
+        }
+    }
+
+    /// The session-page link to the candidate comparison. When more sessions
+    /// match than the page shows, the link says how many it shows.
+    pub(crate) fn candidates_link(&self, matched: usize, shown_max: usize) -> String {
+        match (self.locale, matched > shown_max) {
+            (Locale::Ja, false) => format!("同じOriginal／Currentの候補{matched}件を並べて比較"),
+            (Locale::Ja, true) => format!(
+                "同じOriginal／Currentの候補を並べて比較（{matched}件中{shown_max}件を表示）"
+            ),
+            (Locale::En, false) => {
+                format!("Compare {matched} candidates with the same Original and Current")
+            }
+            (Locale::En, true) => format!(
+                "Compare candidates with the same Original and Current ({shown_max} of {matched} shown)"
+            ),
+        }
+    }
+
+    /// How the session-page count was obtained and what the comparison shows.
+    pub(crate) fn candidates_hint(&self, compared_max: usize, shown_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "件数は未検証の概要から数えています。このセッションと比べるのはセッション一覧の最大{compared_max}件で、比較画面の表示は最大{shown_max}件です。比較画面から各セッションを開くと、保存された履歴から詳細を確認します。"
+            ),
+            Locale::En => format!(
+                "The count comes from the unverified overview: this session is compared with at most {compared_max} sessions in the session list, and the comparison shows at most {shown_max}. Opening a session from the comparison checks its details against the stored history."
+            ),
+        }
+    }
+
+    /// The fixed read and display bounds of the candidate comparison.
+    pub(crate) fn candidates_limits(&self, compared_max: usize, shown_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "開いたセッションと比べるのは、セッション一覧に入る最大{compared_max}件のセッションです。表示は最大{shown_max}件です。"
+            ),
+            Locale::En => format!(
+                "The opened session is compared with at most {compared_max} sessions in the session list, and at most {shown_max} are shown."
+            ),
+        }
+    }
+
+    pub(crate) fn candidates_shown(&self, shown: usize, matched: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "{matched}件のうち{shown}件を表示しています。ほかのセッションは画像の下に名前で示します。"
+            ),
+            Locale::En if matched == shown + 1 => format!(
+                "Showing {shown} of {matched} candidates. The other is named below the images."
+            ),
+            Locale::En => format!(
+                "Showing {shown} of {matched} candidates. The others are named below the images."
+            ),
+        }
+    }
+
+    pub(crate) fn candidates_comparison_limited(&self, compared_max: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!(
+                "このプロジェクトには{compared_max}件を超えるセッションがあるため、一覧に入らない古いセッションは比べていません。"
+            ),
+            Locale::En => format!(
+                "This project has more than {compared_max} sessions, so older sessions outside the list were not compared."
+            ),
+        }
+    }
+
+    /// The label before the matching sessions that are not shown.
+    pub(crate) fn candidates_others_label(&self, count: usize) -> &'static str {
+        match (self.locale, count) {
+            (Locale::Ja, _) => "ほかに一致したセッション:",
+            (Locale::En, 1) => "Other matching session:",
+            (Locale::En, _) => "Other matching sessions:",
+        }
+    }
+
+    /// The comparison's badge: how many candidates are shown.
+    pub(crate) fn candidates_badge(&self, count: usize) -> String {
+        match self.locale {
+            Locale::Ja => format!("候補{count}件"),
+            Locale::En => self.count(count, "candidate", "candidates"),
+        }
+    }
+
+    /// Alt text for a shared reference image loaded from `session`.
+    pub(crate) fn candidate_reference_alt(
+        &self,
+        role: impl AsRef<str>,
+        session: impl AsRef<str>,
+    ) -> String {
+        let role = self.role_label(role);
+        let session = session.as_ref();
+        match self.locale {
+            Locale::Ja => format!("{session}に記録された{role}"),
+            Locale::En => format!("{role} recorded in {session}"),
+        }
+    }
+
+    pub(crate) fn candidate_output_alt(&self, session: impl AsRef<str>) -> String {
+        let session = session.as_ref();
+        match self.locale {
+            Locale::Ja => format!("{session}のAI output"),
+            Locale::En => format!("AI output of {session}"),
         }
     }
 
@@ -1029,6 +1158,7 @@ impl Messages {
             self.session.entries(),
             self.derive.entries(),
             self.reuse.entries(),
+            self.candidates.entries(),
             self.presentation.entries(),
             self.error.entries(),
             self.values.entries(),

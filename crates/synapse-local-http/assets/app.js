@@ -49,6 +49,8 @@ const MESSAGE_ENTRIES = [
   ["error.generic", "要求を完了できませんでした。", "The request could not be completed."],
   ["error.http", "ローカルアプリケーションがHTTP {status}を返しました。", "The local application returned HTTP {status}."],
   ["error.cancelled", "要求を取り消しました。", "Request cancelled."],
+  ["error.network", "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。", "Cannot reach SynapseGit Local. Check that the server is running, then reload the page."],
+  ["error.networkWrite", "SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。", "Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page."],
   ["error.unexpected", "ローカルアプリケーションは要求を完了できませんでした。", "The local application could not complete the request."],
   ["error.code.project_not_found", "プロジェクトが見つかりません。", "The project was not found."],
   ["error.code.creator_session_not_found", "セッションが見つかりません。", "The session was not found."],
@@ -62,7 +64,7 @@ const MESSAGE_ENTRIES = [
   ["error.code.resource_limit", "ローカルの処理上限を超えました。入力やファイルを小さくしてください。", "A local processing limit was exceeded. Use smaller input or files."],
   ["error.code.local_request_denied", "ローカルの安全確認で要求が拒否されました。入力と確認内容を見直してください。", "The local safety checks rejected the request. Review the input and the confirmation."],
   ["error.code.usage_error", "入力内容を処理できません。値を確認してください。", "The input cannot be processed. Check the values."],
-  ["error.code.archive_invalid", "アーカイブを検証できません。Archives一覧で状態を確認してください。", "The archive could not be verified. Check its state in the Archives list."],
+  ["error.code.archive_invalid", "アーカイブを検証できません。アーカイブ一覧で状態を確認してください。", "The archive could not be verified. Check its state in the Archives list."],
   ["error.code.archive_not_empty", "復元先のプロジェクトに既存の履歴があります。", "The restore target project already has history."],
   ["error.code.fsck_failed", "整合性の確認を完了できませんでした。", "The integrity check could not be completed."],
   ["error.code.creator_report_invalid", "記録を検証できませんでした。fsckで状態を確認してください。", "The record could not be verified. Check its state with fsck."],
@@ -71,7 +73,7 @@ const MESSAGE_ENTRIES = [
   ["error.code.storage_error", "ローカルの保存データにアクセスできませんでした。時間をおいて再試行してください。", "The local storage could not be accessed. Try again later."],
   ["error.code.service_unavailable", "この機能は現在利用できません。", "This feature is not available right now."],
   ["error.code.operation_state_lost", "メンテナンス操作の状態が失われました。結果をプロジェクト画面で確認してください。", "The maintenance operation state was lost. Check the result on the project page."],
-  ["operation.fsckClean", "整合性の確認が完了しました。{count} objectsを検証し、問題はありませんでした。", "Integrity check completed cleanly after verifying {count} objects."],
+  ["operation.fsckClean", "整合性の確認が完了しました。{count} 件の保存データを確認し、問題はありませんでした。", "Integrity check completed cleanly after verifying {count} objects."],
   ["operation.fsckIssues", "整合性の確認が完了し、{count} 件の問題が見つかりました。", "Integrity check completed with {count} issues."],
   ["operation.fsckResultInvalid", "整合性確認の結果が不正です。", "The integrity-check result is invalid."],
   ["operation.exportResultInvalid", "アーカイブ書き出しの結果が不正です。", "The archive-export result is invalid."],
@@ -85,8 +87,8 @@ const MESSAGE_ENTRIES = [
   ["operation.running", "メンテナンス操作を実行中です…", "Maintenance operation is running…"],
   ["operation.failed", "メンテナンス操作は正常に完了しませんでした。", "The maintenance operation did not complete successfully."],
   ["operation.restorePartial", "ファイルの一部だけがコピー済みの可能性があります。確認後も同じアーカイブだけを再試行してください。", "Some files may already have been copied. If you retry after checking, use only the same archive."],
-  ["operation.started", "Maintenance operationを開始しました…", "Maintenance operation started…"],
-  ["operation.restoreStarted", "Archive restoreを開始しました…", "Archive restore started…"],
+  ["operation.started", "メンテナンス操作を開始しました…", "Maintenance operation started…"],
+  ["operation.restoreStarted", "アーカイブの復元を開始しました…", "Archive restore started…"],
   ["operation.restoreReceiptInvalid", "アーカイブ復元の受付情報が不正です。", "The archive restore receipt is invalid."],
   ["image.decodeFailed", "画像を表示できません。画像データが破損しているか、ブラウザーが対応していません。", "The image cannot be shown. The image data is corrupt or the browser does not support it."],
   ["image.noDownloadAction", "ダウンロード専用の応答に、ダウンロード操作がありません。", "The download-only response has no download action."],
@@ -94,6 +96,7 @@ const MESSAGE_ENTRIES = [
   ["image.attachmentOnly", "この画面では表示できない形式です。確認済みの元ファイルをダウンロードして確認してください。", "This format cannot be shown here. Download the verified original file to check it."],
   ["image.sourceUnavailable", "画像の取得元がありません。", "Image source unavailable."],
   ["image.loading", "画像を読み込んでいます…", "Loading image…"],
+  ["image.failedNamed", "{label}: {message}", "{label}: {message}"],
   ["image.unsafeResponse", "応答は、この画面で安全に表示できる画像でも、安全なダウンロードでもありません。", "The response is neither an image that is safe to show here nor a safe download."],
   ["image.tooLarge", "画像が表示上限の64 MiBを超えています。", "The image exceeds the 64 MiB display limit."],
   ["compare.overlayUnavailable", "重ねて表示するには、A と B のデコード後の幅と高さが一致している必要があります。並べて表示で確認できます。", "Overlay needs A and B to have the same decoded width and height. You can still compare them side by side."],
@@ -134,13 +137,14 @@ const MESSAGE_ENTRIES = [
   ["form.sessionDestinationInvalid", "作成したセッションの移動先が不正です。", "The creator session destination is invalid."],
   ["note.tooLarge", "生成メモ全体は16 KiB以内にしてください。", "Keep the whole generation note within 16 KiB."],
   ["restore.targetInvalid", "復元先のプロジェクトが不正です。", "The restore target project is invalid."],
-  ["restore.confirmationInvalid", "アーカイブ復元の確認内容が正しくありません。アーカイブ名、復元先のproject key、既存の履歴がないことの確認を見直してください。", "The archive restore confirmation is invalid. Check the archive name, the target project key, and the empty-history confirmation."],
-  ["restore.confirm", "archive “{archive}” をtarget project “{project}” へ復元します。失敗時もファイルの一部がコピー済みの可能性があり、自動再試行は行いません。続行しますか？", "This restores archive “{archive}” into target project “{project}”. Even if it fails, some files may already have been copied, and it is not retried automatically. Continue?"],
-  ["restore.notStarted", "Archive restoreは開始されませんでした。", "The archive restore was not started."],
-  ["export.confirm", "新しいarchive “{name}” を作成します。既存archiveは上書きされません。続行しますか？", "This creates the new archive “{name}”. Existing archives are not overwritten. Continue?"],
-  ["export.notStarted", "Archive exportは開始されませんでした。", "The archive export was not started."],
-  ["fsck.confirm", "Read-only fsckを開始します。大きなrepositoryでは完了まで時間がかかる場合があります。続行しますか？", "This starts a read-only fsck. It can take a while on a large repository. Continue?"],
-  ["fsck.notStarted", "Integrity checkは開始されませんでした。", "The integrity check was not started."],
+  ["restore.confirmationInvalid", "アーカイブ復元の確認内容が正しくありません。アーカイブ名、復元先のプロジェクトキー、既存の履歴がないことの確認を見直してください。", "The archive restore confirmation is invalid. Check the archive name, the target project key, and the empty-history confirmation."],
+  ["restore.confirm", "アーカイブ「{archive}」を復元先のプロジェクト「{project}」へ復元します。失敗時もファイルの一部がコピー済みの可能性があり、自動再試行は行いません。続行しますか？", "This restores archive “{archive}” into target project “{project}”. Even if it fails, some files may already have been copied, and it is not retried automatically. Continue?"],
+  ["restore.notStarted", "アーカイブの復元は開始されませんでした。", "The archive restore was not started."],
+  ["export.confirm", "新しいアーカイブ「{name}」を作成します。既存のアーカイブは上書きされません。続行しますか？", "This creates the new archive “{name}”. Existing archives are not overwritten. Continue?"],
+  ["export.notStarted", "アーカイブの書き出しは開始されませんでした。", "The archive export was not started."],
+  ["export.nameExists", "同じ名前のアーカイブが既にあります。新しい名前を指定してください。", "An archive with this name already exists. Use a new name."],
+  ["fsck.confirm", "読み取り専用で整合性の確認を開始します。大きなリポジトリでは完了まで時間がかかる場合があります。続行しますか？", "This starts a read-only fsck. It can take a while on a large repository. Continue?"],
+  ["fsck.notStarted", "整合性の確認は開始されませんでした。", "The integrity check was not started."],
   ["decision.receiptInvalid", "記録済みcreator receiptが不正です。", "The committed creator receipt is invalid."],
   ["decision.committedWithoutReport", "Decisionは {head} で記録されました。完全なレポートは取得できません。下の永続receiptを確認し、保管してください。", "Decision committed at {head}. The full report is unavailable; inspect and retain the durable receipt below."],
   ["decision.thisSession", "このセッション", "this session"],
@@ -239,6 +243,21 @@ export class SynapseApiError extends Error {
   }
 }
 
+/**
+ * A request that ended without any HTTP response, for example because the
+ * local server stopped. It stays a TypeError like the browser's own fetch
+ * failure, but carries a localized next step instead of browser wording such
+ * as "Failed to fetch". A change may already have taken effect before the
+ * connection was lost, and its page still holds the input, so a write is told
+ * to check before retrying instead of to reload.
+ */
+export class SynapseNetworkError extends TypeError {
+  constructor(cause, write = false) {
+    super(t(write ? "error.networkWrite" : "error.network"), { cause });
+    this.name = "SynapseNetworkError";
+  }
+}
+
 function readMetaContent(selector) {
   const element = document.querySelector(selector);
   return element instanceof HTMLMetaElement ? element.content.trim() : "";
@@ -300,7 +319,9 @@ export function apiFetch(input, init = {}) {
     headers.set("Accept", "application/json, application/problem+json");
   }
 
-  return window.fetch(request ? new Request(url, request) : url, {
+  // Build the request first: invalid input, such as a GET with a body, throws
+  // its own error here and is never reported as a lost connection.
+  const prepared = new Request(request ? new Request(url, request) : url, {
     ...init,
     headers,
     cache: "no-store",
@@ -308,6 +329,14 @@ export function apiFetch(input, init = {}) {
     mode: "same-origin",
     redirect: "error",
     referrerPolicy: "no-referrer",
+  });
+  return window.fetch(prepared).catch((error) => {
+    // A cancelled request rejects with its signal's reason, whatever it is.
+    if (prepared.signal.aborted) throw prepared.signal.reason;
+    // Otherwise a TypeError means no HTTP response arrived (the API never
+    // redirects). HTTP problems resolve and keep their own handling.
+    if (!(error instanceof TypeError)) throw error;
+    throw new SynapseNetworkError(error, prepared.method !== "GET" && prepared.method !== "HEAD");
   });
 }
 
@@ -519,7 +548,7 @@ function installAttachmentDownload(image, objectUrl) {
       setImageStatus(image, t("image.downloaded"), null);
     }, 0);
   };
-  setImageStatus(image, t("image.attachmentOnly"), "warning");
+  reportImageProblem(image, t("image.attachmentOnly"), "warning");
 }
 
 async function responseProblem(response) {
@@ -534,10 +563,34 @@ async function responseProblem(response) {
   return new SynapseApiError(null, response);
 }
 
+// Pages with many lazily loaded images keep each card's status text silent
+// and name a failed image in one polite live region, so a failure is
+// announced without announcing every successful load.
+function announceImageFailure(image, message) {
+  const regionId = image.dataset.failureAnnouncer;
+  const region = regionId ? document.getElementById(regionId) : null;
+  if (!(region instanceof HTMLElement)) return;
+  const line = document.createElement("p");
+  line.textContent = t("image.failedNamed", { label: image.alt, message });
+  region.append(line);
+}
+
+// Every status that says an image cannot be shown goes through here, so a
+// page with a failures region announces it by name. Loading, size, and
+// download-done statuses stay silent.
+function reportImageProblem(image, message, tone) {
+  setImageStatus(image, message, tone);
+  announceImageFailure(image, message);
+}
+
+function clearImageFailureAnnouncements() {
+  for (const region of document.querySelectorAll("[data-synapse-image-failures]")) region.replaceChildren();
+}
+
 async function loadApiImage(image) {
   const source = image.dataset.url;
   if (!source) {
-    setImageStatus(image, t("image.sourceUnavailable"), "error");
+    reportImageProblem(image, t("image.sourceUnavailable"), "error");
     return;
   }
 
@@ -587,7 +640,7 @@ async function loadApiImage(image) {
     ) {
       revokeImageUrl(image);
       image.removeAttribute("src");
-      setImageStatus(image, publicErrorMessage(error), "error");
+      reportImageProblem(image, publicErrorMessage(error), "error");
     }
   } finally {
     if (IMAGE_REQUESTS.get(image) === controller) {
@@ -598,17 +651,40 @@ async function loadApiImage(image) {
   }
 }
 
+// Pages with many images opt in with `data-synapse-image-lazy`, so each
+// verified image read starts only when its card nears the viewport. Without
+// IntersectionObserver every image loads at once, as on the other pages.
+let lazyImageObserver = null;
+
+function observeLazyImage(image) {
+  if (typeof IntersectionObserver !== "function") return false;
+  if (!lazyImageObserver) {
+    lazyImageObserver = new IntersectionObserver((entries, observer) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        observer.unobserve(entry.target);
+        if (ENHANCED_IMAGES.has(entry.target)) void loadApiImage(entry.target);
+      }
+    }, { rootMargin: "200px 0px" });
+  }
+  lazyImageObserver.observe(image);
+  return true;
+}
+
 /** Load trusted session images through the authenticated API into revocable object URLs. */
 export function enhanceApiImages(root = document) {
   for (const image of root.querySelectorAll("img[data-synapse-image]")) {
     if (!(image instanceof HTMLImageElement) || ENHANCED_IMAGES.has(image)) continue;
     ENHANCED_IMAGES.add(image);
     IMAGE_ELEMENTS.add(image);
+    if (image.hasAttribute("data-synapse-image-lazy") && observeLazyImage(image)) continue;
     void loadApiImage(image);
   }
 }
 
 function releaseImageResources() {
+  lazyImageObserver?.disconnect();
+  clearImageFailureAnnouncements();
   imageComparison?.release();
   for (const controller of IMAGE_REQUESTS.values()) controller.abort();
   IMAGE_REQUESTS.clear();
@@ -1004,6 +1080,35 @@ export function enhanceCreatorUploads(root = document) {
       });
       target.hidden = false;
     };
+    // A file input stays invalid while its location check runs. Native
+    // validation alone made an early click look ignored, so the submit
+    // control is disabled and a live region beside it says why until every
+    // check ends. That region is the check's own, so a submission result in
+    // the form status stays as it was. Only the transition is applied, and
+    // ending it restores each button's earlier state.
+    const checkStatus = form.querySelector("[data-creator-check-status]");
+    let checkingShown = false;
+    const disabledBeforeCheck = new Map();
+    const syncChecking = () => {
+      const checking = fields.some((field) => states.get(field.input)?.checking === true);
+      if (checking === checkingShown) return;
+      checkingShown = checking;
+      // While a request is pending, setBusy owns the controls; record the
+      // state it will restore instead of changing them now.
+      const busy = form.getAttribute("aria-busy") === "true";
+      for (const button of form.querySelectorAll("[data-synapse-submit]")) {
+        const current = busy ? CONTROL_DISABLED_STATE.get(button) ?? button.disabled : button.disabled;
+        const next = checking ? true : disabledBeforeCheck.get(button) ?? current;
+        if (checking) disabledBeforeCheck.set(button, current);
+        else disabledBeforeCheck.delete(button);
+        if (busy) CONTROL_DISABLED_STATE.set(button, next);
+        else button.disabled = next;
+      }
+      if (checkStatus instanceof HTMLElement) {
+        checkStatus.textContent = checking ? t("upload.locationChecking") : "";
+        checkStatus.hidden = !checking;
+      }
+    };
     const update = async (field) => {
       if (!active) return;
       release(field);
@@ -1022,15 +1127,23 @@ export function enhanceCreatorUploads(root = document) {
       field.input.setCustomValidity(error);
       field.input.setAttribute("aria-invalid", String(Boolean(error)));
       summary();
-      if (!file) return;
+      // A replacement that starts a new check keeps the pending state without
+      // a flicker; the paths that start none end it here.
+      if (!file) {
+        syncChecking();
+        return;
+      }
       if (error) {
         field.status.textContent = error;
         field.status.dataset.tone = "error";
+        syncChecking();
         return;
       }
       field.input.setCustomValidity(t("upload.locationChecking"));
       field.input.setAttribute("aria-invalid", "true");
-      try { const result = await selectedImageLocationMetadata(file); if (!isCurrent()) return; if (field.metadata && result !== "no_gps_found") { field.metadata.textContent = t(result === "gps_found" ? "upload.locationFound" : "upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } catch { if (isCurrent() && field.metadata) { field.metadata.textContent = t("upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } finally { if (isCurrent()) { field.input.setCustomValidity(""); field.input.setAttribute("aria-invalid", "false"); } }
+      state.checking = true;
+      syncChecking();
+      try { const result = await selectedImageLocationMetadata(file); if (!isCurrent()) return; if (field.metadata && result !== "no_gps_found") { field.metadata.textContent = t(result === "gps_found" ? "upload.locationFound" : "upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } catch { if (isCurrent() && field.metadata) { field.metadata.textContent = t("upload.locationUnknown"); field.metadata.dataset.tone = "warning"; field.metadata.hidden = false; } } finally { state.checking = false; if (isCurrent()) { field.input.setCustomValidity(""); field.input.setAttribute("aria-invalid", "false"); syncChecking(); } }
       field.status.textContent = t("upload.previewLoading");
       try {
         // Read only the signature before allocating a URL. File.type and the
@@ -1053,6 +1166,21 @@ export function enhanceCreatorUploads(root = document) {
         field.status.textContent = t("upload.previewFailed");
       }
     };
+    const session = form.elements.namedItem("session");
+    const sessionExists = form.querySelector("[data-creator-session-exists]");
+    // Names of the sessions listed when the page loaded. A match is certain
+    // to be refused, so it blocks submission; a miss proves nothing, and the
+    // server's own check remains authoritative.
+    const listedSessions = new Set(session instanceof HTMLInputElement ? (session.dataset.listedSessions || "").split(" ").filter(Boolean) : []);
+    const updateSession = () => {
+      if (!(session instanceof HTMLInputElement) || !(sessionExists instanceof HTMLElement)) return;
+      const error = listedSessions.has(session.value) ? t("error.code.creator_session_exists") : "";
+      session.setCustomValidity(error);
+      if (error) session.setAttribute("aria-invalid", "true");
+      else session.removeAttribute("aria-invalid");
+      sessionExists.textContent = error;
+      sessionExists.hidden = !error;
+    };
     const updateText = () => {
       for (const counter of form.querySelectorAll("[data-creator-text-count]")) {
         const name = counter.dataset.creatorTextCount;
@@ -1060,12 +1188,20 @@ export function enhanceCreatorUploads(root = document) {
         const limit = CREATOR_TEXT_FIELDS.get(name);
         updateUtf8Counter(input, counter, limit);
       }
+      updateSession();
     };
     const refresh = () => {
       active = true;
       updateText();
       for (const field of fields) void update(field);
     };
+    // A page restored from the back-forward cache still shows the name it
+    // just used; mark the session the server created so it cannot be sent
+    // again unchanged.
+    form.addEventListener("synapse:api-success", (event) => {
+      const created = event.detail?.data?.session;
+      if (typeof created === "string") listedSessions.add(created);
+    });
     for (const field of fields) {
       field.input.addEventListener("change", () => void update(field));
       field.clear.addEventListener("click", () => {
@@ -1364,6 +1500,17 @@ function operationFailureMessage(problem) {
   return problemMessage(problem?.code, detail);
 }
 
+// The export request itself is validated before any job is queued, and that
+// validation answers `archive_invalid` only when the name already exists.
+// Failures of the queued job arrive through polling as other error types.
+function archiveExportNameExists(form, error) {
+  return form.dataset.confirmMaintenance === "archive-export"
+    && error instanceof SynapseApiError
+    && error.problem !== null
+    && error.status === 409
+    && error.code === "archive_invalid";
+}
+
 function publicErrorMessage(error) {
   if (error instanceof SynapseApiError) {
     return problemMessage(error.problem ? error.code : null, error.serverDetail, error.status);
@@ -1545,7 +1692,7 @@ export async function submitEnhancedForm(event) {
     }
   } catch (error) {
     hideRestoreSuccessLink(form);
-    setStatus(form, publicErrorMessage(error), "error");
+    setStatus(form, archiveExportNameExists(form, error) ? t("export.nameExists") : publicErrorMessage(error), "error");
     form.dispatchEvent(
       new CustomEvent("synapse:api-error", {
         bubbles: true,
@@ -1909,9 +2056,51 @@ function localizeRecordedTimes() {
   }
 }
 
+function localDateKey(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+// The server suggests a name for each UTC date around today, with null for a
+// date whose names are all taken, and renders the one for today's UTC date.
+// Use the entry for this device's date instead, but only while the field
+// still holds the server-rendered value. A device date outside those three
+// days keeps the UTC suggestion.
+export function applyDeviceDateDefaults(root = document, today = localDateKey()) {
+  for (const input of root.querySelectorAll("input[data-defaults-by-date]")) {
+    if (!(input instanceof HTMLInputElement) || !input.dataset.defaultsByDate) continue;
+    if (input.value !== input.defaultValue) continue;
+    let suggestions;
+    try {
+      suggestions = JSON.parse(input.dataset.defaultsByDate);
+    } catch {
+      continue;
+    }
+    if (!suggestions || typeof suggestions !== "object" || !Object.hasOwn(suggestions, today)) continue;
+    const name = suggestions[today];
+    if (name !== null && (typeof name !== "string" || !CREATOR_SESSION_SLUG.test(name))) continue;
+    // Keep a form reset on the same choice.
+    input.defaultValue = name ?? "";
+    input.value = name ?? "";
+    showDefaultNameHint(root, input, name !== null);
+  }
+}
+
+function showDefaultNameHint(root, input, shown) {
+  const id = input.dataset.defaultHint;
+  const hint = id ? root.getElementById?.(id) : null;
+  if (!id || !(hint instanceof HTMLElement)) return;
+  hint.hidden = !shown;
+  // The hint follows the field's own hint, before any error notice.
+  const ids = (input.getAttribute("aria-describedby") || "").split(/\s+/u).filter((token) => token && token !== id);
+  if (shown) ids.splice(Math.min(1, ids.length), 0, id);
+  input.setAttribute("aria-describedby", ids.join(" "));
+}
+
 function start() {
   document.documentElement.classList.add("has-js");
   preserveLanguageSwitchQuery();
+  applyDeviceDateDefaults();
   localizeRecordedTimes();
   enhancePresentationForm();
   enhanceCreatorPins();

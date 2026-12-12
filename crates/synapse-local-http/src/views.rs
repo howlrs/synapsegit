@@ -1,7 +1,8 @@
 use axum::http::StatusCode;
 use synapse_local_service::{
-    ArchiveState, CreatorReport, CreatorSessionDetail, CreatorSessionDiagnostic,
-    CreatorSessionState, ProjectState, ServiceError,
+    ArchiveState, CreatorCandidateGroup, CreatorReport, CreatorReuseReferenceContext,
+    CreatorSessionDetail, CreatorSessionDiagnostic, CreatorSessionState, CreatorSessionSummary,
+    MAX_CREATOR_CANDIDATES, MAX_CREATOR_SESSION_SUMMARIES, ProjectState, ServiceError,
 };
 
 use crate::i18n::Messages;
@@ -148,9 +149,9 @@ pub(crate) fn session_state_tone(state: CreatorSessionState) -> &'static str {
 
 pub(crate) fn archive_state_label(m: &Messages, state: ArchiveState) -> &'static str {
     match state {
-        // The manifest-level state names are shown unchanged in both languages.
-        ArchiveState::Valid => "valid",
-        ArchiveState::Invalid => "invalid",
+        // Only the label is localized; the API keeps the stable state code.
+        ArchiveState::Valid => m.index.archive_valid,
+        ArchiveState::Invalid => m.index.archive_invalid,
         ArchiveState::StagingOrUnknown => m.index.archive_staging_or_unknown,
     }
 }
@@ -180,6 +181,9 @@ pub(crate) struct SessionPageView {
     pub(crate) creator_name: String,
     pub(crate) decision_recorded_at: TimeView,
     pub(crate) generation_note: String,
+    /// The record that would hold the note was not read successfully, so the
+    /// page must not claim that there is no note.
+    pub(crate) generation_note_unavailable: bool,
     pub(crate) source: Option<synapse_local_service::CreatorSourceBinding>,
     pub(crate) reuse_source: Option<synapse_local_service::CreatorReuseSourceBinding>,
     pub(crate) reuse_available: bool,
@@ -216,6 +220,7 @@ impl SessionPageView {
         session: &str,
         detail: CreatorSessionDetail,
         diagnostic: Option<CreatorSessionDiagnostic>,
+        recorded: Option<CreatorReuseReferenceContext>,
     ) -> Self {
         match detail {
             CreatorSessionDetail::Complete(detail) => {
@@ -254,6 +259,7 @@ impl SessionPageView {
                     annotations_json: String::from("null"),
                     annotations_unavailable: false,
                     generation_note: format_generation_note(m, detail.generation_note.as_ref()),
+                    generation_note_unavailable: false,
                     source: detail.source,
                     reuse_source: detail.reuse_source,
                     reuse_available: false,
@@ -284,6 +290,17 @@ impl SessionPageView {
             CreatorSessionDetail::Incomplete(incomplete) => {
                 let reuse_source = incomplete.reuse_source.clone();
                 let reuse_available = incomplete.recovery_supported;
+                // The interrupted proposal still holds its generation note.
+                // Show it from the same pinned read as the reuse page. Only a
+                // completed read may say "no note": a failed read, or no read
+                // at all, is shown as unavailable.
+                let (generation_note, generation_note_unavailable) = match recorded {
+                    Some(recorded) if !recorded.unavailable => (
+                        format_generation_note(m, recorded.generation_note.as_ref()),
+                        false,
+                    ),
+                    _ => (String::new(), true),
+                };
                 let images = reuse_source.as_ref().map_or_else(Vec::new, |source| {
                     Self::images(
                         m,
@@ -343,7 +360,8 @@ impl SessionPageView {
                     annotations: Vec::new(),
                     annotations_json: String::from("null"),
                     annotations_unavailable: false,
-                    generation_note: String::new(),
+                    generation_note,
+                    generation_note_unavailable,
                     source: None,
                     reuse_source: None,
                     reuse_available,
@@ -464,6 +482,7 @@ impl SessionPageView {
                 TimeView::from_recorded,
             ),
             generation_note: format_generation_note(m, report.generation_note.as_ref()),
+            generation_note_unavailable: false,
             source: report.source,
             reuse_source: report.reuse_source,
             reuse_available: report.disposition == "defer",
@@ -593,6 +612,157 @@ pub(crate) struct SessionSummaryView {
     pub(crate) recorded_time_basis: String,
     pub(crate) source_session: String,
     pub(crate) creator_name: String,
+}
+
+impl SessionSummaryView {
+    /// Present one unverified overview row. Unreadable values are shown as
+    /// unavailable rather than guessed. A review still waiting in this process
+    /// has no decision and no recorded time yet, so those cells stay empty
+    /// ("—" for the time) instead of reading like a failed read.
+    pub(crate) fn new(m: &Messages, session: CreatorSessionSummary) -> Self {
+        let awaiting = session.state == CreatorSessionState::PendingReview;
+        Self {
+            creator_name: session
+                .creator_name
+                .unwrap_or_else(|| m.project.unavailable_value.into()),
+            session: session.session,
+            state_code: match session.state {
+                CreatorSessionState::PendingReview => "pending",
+                CreatorSessionState::Complete => "complete",
+                CreatorSessionState::Incomplete => "incomplete",
+            },
+            state_label: session_state_label(m, session.state),
+            tone: session_state_tone(session.state),
+            proposal_head: short_oid(session.proposal_head.as_deref()),
+            decision_head: short_oid(session.decision_head.as_deref()),
+            subject_label: session
+                .subject_label
+                .unwrap_or_else(|| m.project.unavailable_value.into()),
+            disposition: match session.disposition {
+                Some(disposition) => disposition,
+                None if awaiting => String::new(),
+                None => m.project.unavailable_value.into(),
+            },
+            recorded_at: match session.recorded_at.as_deref() {
+                Some(recorded_at) => TimeView::from_recorded(recorded_at),
+                None if awaiting => TimeView::text("—"),
+                None => TimeView::text(m.project.unavailable_value),
+            },
+            recorded_time_basis: match session.recorded_time_basis.as_deref() {
+                Some(basis) => m.summary_basis_label(basis),
+                None if awaiting => String::new(),
+                None => "—".into(),
+            },
+            source_session: session.source_session.unwrap_or_else(|| "—".into()),
+        }
+    }
+}
+
+fn short_oid(value: Option<&str>) -> String {
+    value.map_or_else(
+        || "—".into(),
+        |oid| match oid.get(..16) {
+            Some(prefix) if prefix.len() < oid.len() => format!("{prefix}…"),
+            _ => oid.to_owned(),
+        },
+    )
+}
+
+/// One session in the unverified candidate comparison.
+pub(crate) struct CandidateView {
+    pub(crate) summary: SessionSummaryView,
+    /// The session the comparison page was opened from.
+    pub(crate) opened: bool,
+    pub(crate) image_url: String,
+    pub(crate) image_alt: String,
+    /// Empty when no decision has been recorded.
+    pub(crate) decision_text: String,
+    /// False for a review still waiting in this process, which has no
+    /// recorded time yet; a persisted session whose time cannot be read still
+    /// shows "unavailable".
+    pub(crate) show_time: bool,
+}
+
+/// The recorded decision of a candidate. A session awaiting review or left
+/// incomplete has none, so it shows nothing rather than "unavailable"; only a
+/// completed session whose decision cannot be read is marked unavailable.
+pub(crate) fn candidate_decision_text(m: &Messages, summary: &CreatorSessionSummary) -> String {
+    match (summary.disposition.as_deref(), summary.state) {
+        (Some(code), _) => m.value_label(code),
+        (None, CreatorSessionState::Complete) => m.project.unavailable_value.into(),
+        (None, CreatorSessionState::PendingReview | CreatorSessionState::Incomplete) => {
+            String::new()
+        }
+    }
+}
+
+/// The candidate comparison page, prepared from one unverified grouping.
+pub(crate) struct CandidatesPageView {
+    pub(crate) references_available: bool,
+    /// Original and Current, loaded once from the opened session.
+    pub(crate) references: Vec<ImageView>,
+    pub(crate) candidates: Vec<CandidateView>,
+    /// Matching sessions beyond the display cap, linked by name only.
+    pub(crate) other_matches: Vec<String>,
+    pub(crate) limits: String,
+    /// Empty unless more candidates matched than are shown.
+    pub(crate) shown_note: String,
+    /// Empty unless the project has more sessions than were compared.
+    pub(crate) comparison_note: String,
+}
+
+impl CandidatesPageView {
+    pub(crate) fn new(
+        m: &Messages,
+        project_key: &str,
+        session: &str,
+        group: CreatorCandidateGroup,
+    ) -> Self {
+        let image_url = |candidate: &str, role: &str| {
+            format!("/api/v1/projects/{project_key}/creator-sessions/{candidate}/images/{role}")
+        };
+        let references = ["original", "current"]
+            .into_iter()
+            .map(|role| ImageView {
+                label: m.role_label(role),
+                alt: m.candidate_reference_alt(role, session),
+                url: image_url(session, role),
+                oid: String::new(),
+                download_name: format!("{session}-{role}.bin"),
+            })
+            .collect();
+        let shown = group.candidates.len();
+        let candidates = group
+            .candidates
+            .into_iter()
+            .map(|summary| CandidateView {
+                opened: summary.session == session,
+                image_url: image_url(&summary.session, "ai-output"),
+                image_alt: m.candidate_output_alt(&summary.session),
+                decision_text: candidate_decision_text(m, &summary),
+                show_time: summary.recorded_at.is_some()
+                    || summary.state != CreatorSessionState::PendingReview,
+                summary: SessionSummaryView::new(m, summary),
+            })
+            .collect();
+        Self {
+            references_available: group.references_available,
+            references,
+            candidates,
+            other_matches: group.other_matches,
+            limits: m.candidates_limits(MAX_CREATOR_SESSION_SUMMARIES, MAX_CREATOR_CANDIDATES),
+            shown_note: if group.matched > shown {
+                m.candidates_shown(shown, group.matched)
+            } else {
+                String::new()
+            },
+            comparison_note: if group.comparison_limited {
+                m.candidates_comparison_limited(MAX_CREATOR_SESSION_SUMMARIES)
+            } else {
+                String::new()
+            },
+        }
+    }
 }
 
 pub(crate) struct ImageView {

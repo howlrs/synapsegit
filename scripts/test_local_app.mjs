@@ -165,6 +165,9 @@ const {
   LOCAL_MESSAGES,
   LOCAL_MESSAGE_ENTRY_COUNT,
   SUPPORTED_LOCALES,
+  SynapseNetworkError,
+  apiFetch,
+  applyDeviceDateDefaults,
   enhanceApiForms,
   formRequest,
   operationSuccessMessage,
@@ -457,8 +460,8 @@ const successfulResponses = [
     },
   }),
 ];
-window.fetch = async (url, init) => {
-  capturedRequests.push({ url: String(url), init });
+window.fetch = async (request) => {
+  capturedRequests.push({ url: request.url, method: request.method, headers: request.headers, body: await request.text() });
   return successfulResponses.shift();
 };
 confirmResult = true;
@@ -473,16 +476,16 @@ await submitEnhancedForm({
   submitter: successfulButton,
   preventDefault() {},
 });
-assert.deepEqual(JSON.parse(capturedRequests[0].init.body), {
+assert.deepEqual(JSON.parse(capturedRequests[0].body), {
   archive_name: "aaa-valid",
   confirm_target_project_key: "demo",
   confirm_empty_target: true,
 });
 assert.equal(capturedRequests[0].url, `${ORIGIN}/api/v1/projects/demo/archive-restores`);
-assert.equal(capturedRequests[0].init.method, "POST");
-assert.equal(capturedRequests[0].init.headers.get("X-Synapse-Local-Token"), "a".repeat(64));
+assert.equal(capturedRequests[0].method, "POST");
+assert.equal(capturedRequests[0].headers.get("X-Synapse-Local-Token"), "a".repeat(64));
 assert.deepEqual(
-  capturedRequests.slice(1).map(({ url, init }) => [url, init.method]),
+  capturedRequests.slice(1).map(({ url, method }) => [url, method]),
   [
     [`${ORIGIN}/api/v1/operations/${operationId}`, "GET"],
     [`${ORIGIN}/api/v1/operations/${operationId}`, "GET"],
@@ -599,4 +602,175 @@ for (const initial of [
   assert.equal(locationReloads, 0);
 }
 
-console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore");
+// Only a pre-queue 409 archive_invalid problem means the name is taken.
+// Other pre-queue refusals, and the same code from a queued job, keep their
+// own messages.
+const problemResponse = (status, code, detail) =>
+  new Response(JSON.stringify({
+    type: `urn:synapsegit:error:${code}`,
+    title: "Problem",
+    status,
+    code,
+    detail,
+    request_id: "request",
+    retryable: false,
+  }), { status, headers: { "Content-Type": "application/problem+json" } });
+confirmResult = true;
+for (const [responses, expectedStatus] of [
+  [
+    [problemResponse(409, "archive_invalid", "The requested archive name already exists.")],
+    /^An archive with this name already exists\. Use a new name\.$/u,
+  ],
+  [
+    [problemResponse(400, "local_request_denied", "The project confirmation did not exactly match the requested project.")],
+    /^The local safety checks rejected the request\./u,
+  ],
+  [
+    [problemResponse(500, "archive_invalid", "Unexpected archive state.")],
+    /^The archive could not be verified\./u,
+  ],
+  [
+    [
+      jsonResponse({ state: "queued", operation_id: operationId, poll_path: `/api/v1/operations/${operationId}` }),
+      jsonResponse({ operation_id: operationId, state: "failed", error: { code: "archive_invalid", detail: "closure invalid" } }),
+    ],
+    /^The archive could not be verified\./u,
+  ],
+]) {
+  const exportForm = new FakeForm({
+    action: `${ORIGIN}/api/v1/projects/demo/archive-exports`,
+    fields,
+    dataset: { synapseApiForm: "json", confirmMaintenance: "archive-export" },
+  });
+  window.fetch = async () => responses.shift();
+  await submitEnhancedForm({ currentTarget: exportForm, submitter: new FakeButton(exportForm), preventDefault() {} });
+  assert.match(exportForm.status.textContent, expectedStatus);
+  assert.equal(exportForm.status.dataset.tone, "error");
+}
+
+// The device's date picks among the server's dated suggestions, clears the
+// field for a date whose names are all taken, and never replaces a value that
+// differs from the server-rendered one.
+const suggestedByDate = {
+  "2026-12-11": "session-2026-12-11-1",
+  "2026-12-12": "session-2026-12-12-2",
+  "2026-12-13": null,
+};
+const datedField = (value = suggestedByDate["2026-12-12"]) => {
+  const input = new HTMLInputElement();
+  const hint = new HTMLElement();
+  input.value = value;
+  input.defaultValue = suggestedByDate["2026-12-12"];
+  input.dataset.defaultsByDate = JSON.stringify(suggestedByDate);
+  input.dataset.defaultHint = "default-hint";
+  input.setAttribute("aria-describedby", "field-hint default-hint exists-notice");
+  const root = { querySelectorAll: () => [input], getElementById: (id) => (id === "default-hint" ? hint : null) };
+  return { input, hint, root };
+};
+const behind = datedField();
+applyDeviceDateDefaults(behind.root, "2026-12-11");
+assert.equal(behind.input.value, "session-2026-12-11-1");
+assert.equal(behind.input.defaultValue, "session-2026-12-11-1");
+assert.equal(behind.hint.hidden, false);
+assert.equal(behind.input.getAttribute("aria-describedby"), "field-hint default-hint exists-notice");
+const exhausted = datedField();
+applyDeviceDateDefaults(exhausted.root, "2026-12-13");
+assert.equal(exhausted.input.value, "");
+assert.equal(exhausted.input.defaultValue, "");
+assert.equal(exhausted.hint.hidden, true);
+assert.equal(exhausted.input.getAttribute("aria-describedby"), "field-hint exists-notice");
+const typed = datedField("my-own-name");
+applyDeviceDateDefaults(typed.root, "2026-12-13");
+assert.equal(typed.input.value, "my-own-name");
+assert.equal(typed.hint.hidden, false);
+const outside = datedField();
+applyDeviceDateDefaults(outside.root, "2026-12-20");
+assert.equal(outside.input.value, "session-2026-12-12-2");
+assert.equal(outside.hint.hidden, false);
+// Today's UTC date was exhausted, so the server rendered no value and a
+// hidden hint; the device's date still has a suggestion.
+const revealed = datedField("");
+revealed.input.defaultValue = "";
+revealed.hint.hidden = true;
+revealed.input.setAttribute("aria-describedby", "field-hint exists-notice");
+applyDeviceDateDefaults(revealed.root, "2026-12-11");
+assert.equal(revealed.input.value, "session-2026-12-11-1");
+assert.equal(revealed.hint.hidden, false);
+assert.equal(revealed.input.getAttribute("aria-describedby"), "field-hint default-hint exists-notice");
+
+// A rejected fetch means no HTTP response arrived (for example, the server
+// stopped). It gets an actionable localized message instead of browser
+// wording: a read says to reload, and a change, whose input the page still
+// holds, says to check whether it took effect before retrying. Invalid
+// requests, cancellation, and HTTP problems keep their own errors.
+const networkFailure = async () => { throw new TypeError("Failed to fetch"); };
+const readMessage = {
+  en: "Cannot reach SynapseGit Local. Check that the server is running, then reload the page.",
+  ja: "SynapseGit Localに接続できません。サーバーが動いているか確認し、ページを再読み込みしてください。",
+};
+const writeMessage = {
+  en: "Cannot reach SynapseGit Local. Check that the server is running and whether the action took effect before trying again. Your input is still on this page.",
+  ja: "SynapseGit Localに接続できません。サーバーが動いているか確認し、操作が反映されたかどうかを確かめてから、もう一度実行してください。入力した内容はこの画面に残っています。",
+};
+const fetchBeforeNetworkTests = window.fetch;
+try {
+  for (const [lang, fetchImpl, expected] of [
+    ["en", networkFailure, writeMessage.en],
+    ["ja", networkFailure, writeMessage.ja],
+    ["en", async () => { throw new DOMException("The operation was aborted.", "AbortError"); }, "Request cancelled."],
+    ["en", async () => new Response(JSON.stringify({ code: "storage_error", detail: "disk unavailable" }), {
+      status: 503,
+      headers: { "Content-Type": "application/problem+json" },
+    }), "The local storage could not be accessed. Try again later. (Details: disk unavailable)"],
+  ]) {
+    document.documentElement.lang = lang;
+    window.fetch = fetchImpl;
+    const networkForm = new FakeForm({
+      action: `${ORIGIN}/api/v1/projects/demo/operations/fsck`,
+      fields: [["confirm_project_key", "demo"]],
+      dataset: { synapseApiForm: "json" },
+    });
+    await submitEnhancedForm({ currentTarget: networkForm, submitter: new FakeButton(networkForm), preventDefault() {} });
+    assert.equal(networkForm.status.textContent, expected);
+    assert.equal(networkForm.status.dataset.tone, "error");
+    assert.equal(networkForm.getAttribute("aria-busy"), "false");
+  }
+
+  for (const lang of ["en", "ja"]) {
+    document.documentElement.lang = lang;
+    window.fetch = networkFailure;
+    for (const [init, expected] of [
+      [{}, readMessage[lang]],
+      [{ method: "HEAD" }, readMessage[lang]],
+      [{ method: "POST", body: "{}" }, writeMessage[lang]],
+      [{ method: "DELETE" }, writeMessage[lang]],
+    ]) {
+      await assert.rejects(apiFetch("/api/v1/projects", init), (error) =>
+        error instanceof SynapseNetworkError && error instanceof TypeError &&
+        error.message === expected && error.cause instanceof TypeError);
+    }
+  }
+  document.documentElement.lang = "en";
+
+  let sent = false;
+  window.fetch = async () => { sent = true; return jsonResponse({}); };
+  await assert.rejects(async () => apiFetch("/api/v1/projects", { method: "GET", body: "{}" }), (error) =>
+    error instanceof TypeError && !(error instanceof SynapseNetworkError));
+  assert.equal(sent, false, "an invalid request is never sent");
+
+  // fetch rejects with the signal's reason; a TypeError reason stays itself.
+  window.fetch = (request) => new Promise((_, reject) => {
+    request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+  });
+  for (const reason of [new TypeError("cancelled by the page"), new DOMException("Aborted", "AbortError")]) {
+    const controller = new AbortController();
+    const pending = apiFetch("/api/v1/projects", { method: "POST", body: "{}", signal: controller.signal });
+    controller.abort(reason);
+    await assert.rejects(pending, (error) => error === reason);
+  }
+} finally {
+  window.fetch = fetchBeforeNetworkTests;
+  document.documentElement.lang = "en";
+}
+
+console.log("local_app_ok: form_action json cancel live_region archive_result archive_restore default_names network_error");

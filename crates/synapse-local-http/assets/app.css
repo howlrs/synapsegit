@@ -252,14 +252,9 @@ pre {
 }
 
 .brand__mark {
-  display: grid;
+  display: block;
   width: 1.85rem;
   height: 1.85rem;
-  place-items: center;
-  border-radius: 50% 45% 55% 42%;
-  color: var(--on-action);
-  background: var(--action);
-  font-size: 0.82rem;
 }
 
 .primary-nav ul,
@@ -945,6 +940,45 @@ tbody tr:hover {
 
 .media-card figcaption code {
   display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Candidate comparison. References and candidates share one grid, so a
+   candidate is never shown smaller than the images it is compared with, and
+   auto-fill keeps every track the same width even in a row that is not full.
+   The compact header keeps the first row on a laptop's first screen. */
+.candidate-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+}
+
+.candidate-header {
+  margin-block-end: var(--space-3);
+}
+
+.candidate-notes {
+  display: grid;
+  gap: var(--space-2);
+}
+
+[data-candidate-list] > .section-heading {
+  margin-block-start: var(--space-5);
+}
+
+[data-candidate-list] > .field__hint {
+  margin-block-end: var(--space-2);
+}
+
+/* Session names (up to 64 characters) and subjects (up to 500 bytes) may have
+   no break opportunity; break them anywhere rather than clip them in a card
+   or push the breadcrumb, a notice, or the session-page link past a narrow
+   screen. */
+.candidate-breadcrumbs li,
+.candidate-card figcaption,
+.candidate-notice,
+.candidate-others,
+[data-candidates-link] .button {
+  min-width: 0;
   max-width: 100%;
   overflow-wrap: anywhere;
 }

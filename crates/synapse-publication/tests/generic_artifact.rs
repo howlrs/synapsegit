@@ -910,3 +910,44 @@ fn generic_artifact_golden_vectors_are_frozen() {
     });
     assert_eq!(actual, expected);
 }
+
+#[cfg(unix)]
+#[test]
+fn symlinked_destination_parent_is_refused_with_the_resolved_path() {
+    let temporary = TempDirectory::new("symlinked-parent");
+    let real = temporary.join("real");
+    let link = temporary.join("link");
+    fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink("real", &link).unwrap();
+    let projection = build_generic_artifact_status_projection(
+        &public_target("Status-only target"),
+        &TrustedGenericArtifactStatus::pending(),
+        GenericArtifactVisibility::PrivateReview,
+    )
+    .unwrap();
+
+    let error = export_generic_artifact_bundle(&GenericArtifactBundleOptions {
+        projection: &projection,
+        destination: link.join("bundle"),
+        target: GenericArtifactOutputTarget::Synapse,
+    })
+    .unwrap_err();
+    assert_eq!(error.code(), "unsafe_path");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "generic artifact publication parent contains a symlink component: {} -> real; if {} is where you meant, pass that resolved path instead, or keep publication inputs and outputs under your home folder",
+            link.display(),
+            real.join("bundle").display()
+        )
+    );
+    assert!(!real.join("bundle").exists());
+
+    let destination = export_projection(
+        &temporary,
+        "real/bundle",
+        &projection,
+        GenericArtifactOutputTarget::Synapse,
+    );
+    verify_generic_artifact_bundle(&destination).unwrap();
+}

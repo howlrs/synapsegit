@@ -37,6 +37,8 @@ v1.4.0以降では、同じInbox画面内で、候補の選択、一覧へ戻る
 
 プロジェクトの「取り込む」ページで、新しいセッション名、表示名、Original／Current／AI outputの3画像を指定します。
 
+v1.5.0より後のリリースでは、セッション名に、この端末の日付から作った未使用の名前（`session-YYYY-MM-DD-N`）が入っています。変更できます。セッション一覧にあるセッションの名前を入力すると、送信する前に知らせます。送信時にもサーバーが改めて確認し、既に使われている名前は拒否します。
+
 プロジェクト画面のセッション一覧は、レビュー待ちを優先し、最近のRef更新順で最大200件を表示します。Subject、Creator、状態／判断、記録されたordering timeとtime basis、派生元で内容を見分けられ、状態または判断で絞り込めます。これは同一Ref snapshotから読み取った未検証の概要です。詳細はセッション画面で通常の検証を行います。理由や生成メモは一覧に出さず、各セッション画面で確認します。派生元の画面には派生先へのリンクも表示します。
 
 ## 古いセッションを名前で開く
@@ -121,15 +123,22 @@ Adopt済みでも元AI outputはCurrentになりません。再利用は新し�
 派生元の固定した履歴は新しい画面とCreator report APIで確認でき、archive／restore後も検証されます。
 別projectからの再利用には対応していません。
 
-### 次の制作段階・複数の候補（v1.0の範囲）
+### 次の制作段階・複数の候補
 
 採用した結果に加筆して次の段階へ進む場合は、新しく撮影・書き出した画像をCurrentとして、通常の3画像取り込み
 または`synapse inbox put`で新しいセッションを作ります。v1.0では、前のセッションとのつながりは記録されません
 （v1.x以降に対応予定。[#178](https://github.com/howlrs/synapsegit/issues/178)）。
 
 一度に複数の候補を作った場合は、候補ごとにセッションを作り（同じOriginal／Currentなら「この記録から次の案を試す」、
-AIエージェントなら候補ごとの`synapse inbox put`）、1件ずつ判断します。1つのreviewで複数の候補から選ぶ機能は
-v1.0にはありません（並べて比較する画面はv1.x以降に予定。[#179](https://github.com/howlrs/synapsegit/issues/179)）。
+AIエージェントなら候補ごとの`synapse inbox put`）、1件ずつ判断します。1つのreviewで複数の候補から選ぶ機能はありません。
+
+v1.5.0より後のリリースでは、同じOriginal／Currentを記録した別のセッションがあると、セッション画面に
+「同じOriginal／Currentの候補N件を並べて比較」が表示されます。開くと、共通のOriginal／Currentと各候補のAI outputを
+同じ大きさで1つの一覧に並べて見比べられます。判断は各セッション名から開いた画面で、通常どおり採用・不採用・保留を記録します。
+この画面は表示だけで、記録を変えず、候補を自動で選ばず、位置合わせや差分解析も行いません。
+どのセッションを並べるかはセッション一覧の概要から選んでおり、検証していません。画像は、それぞれのセッションの記録を確認してから読み込みます。
+開いたセッションと比べるのはセッション一覧に入る最大200件で、表示は開いたセッションを先頭に最大6件です。
+それより多く見つかった場合、リンクは「（N件中6件を表示）」と示し、画面の下にほかのセッション名を示します。
 
 ## 物理作品を写真で記録する
 
@@ -192,6 +201,21 @@ completeな派生セッションを含む全件exportも失敗し、bundle出力
 
 正しい写しがなければ戻せません。`refs.sqlite3`が壊れた場合も`repair`の対象外で、archiveから新しいrepositoryへ`synapse restore`します。いずれに備えても、節目ごとに`synapse export`でarchiveを別の場所へ保存してください。
 
+## exportがrepositoryを使用中と報告したとき
+
+`synapse present export`は、repositoryのRef database（`refs.sqlite3`）をどのSynapseGit processも開いていないときだけ読みます。開いている間、SQLiteはその隣に`refs.sqlite3-wal`と`refs.sqlite3-shm`、または`refs.sqlite3-journal`を置き、exportは`read_only_source_busy`で止まります。これらのファイルには、レビュー中の提案など、まだ`refs.sqlite3`へ入っていないcommit済みの変更が含まれることがあります。手で削除しないでください。
+
+1. repositoryのdatabaseを使うプログラムをすべて止めてから、exportをやり直す。`synapse serve`や読むだけのコマンドを含むSynapseGit process、SQLiteのツール、serverを再起動しうるservice managerが対象になる。LinuxとmacOSでは、Ctrl-C、SIGTERM、SIGHUP（ターミナルを閉じる）のどれでも`synapse serve`は正常に閉じる。処理中のリクエストは最大10秒待つ。2回目のCtrl-C、SIGTERM、SIGHUPでその待ちは終わるが、すでに始まったrepositoryの処理は必ず最後まで終える。判断待ちだったレビューは、提案を保存したまま未完了として残り、serverはその件数を表示する。再起動後に各セッションを開き、「この提案を新しいセッションでレビューする」を選ぶ（[中断した提案・保留した提案を改めて判断する](#中断した提案保留した提案を改めて判断する)）。
+2. それらのプログラムがどれも動いていないのにファイルが残っていたら、由来を確かめる。続けてよいのは、このrepository自身のSynapseGit processが`kill -9`、クラッシュ、停電で突然止まった場合だけ。
+3. ここから終えるまで、このコピー、`fsck`、手順5で戻す作業のあいだも、手順1のプログラムをすべて止めたままにする。`refs.sqlite3`と、すべての`refs.sqlite3-*`ファイルを一緒に安全な場所へコピーする。
+4. `synapse fsck <repo>`を一度実行する。repositoryを通常どおり開いて閉じるので、SQLiteがcommit済みの変更を`refs.sqlite3`へ移すか、`refs.sqlite3-journal`に残った未完了の変更を取り消して、ファイルを削除する。`fsck`はrepositoryを作らないので、pathを打ち間違えても`repository_not_found`で止まる。
+5. 結果を次の順に確かめる。`fsck`が失敗するか`issues=0`を表示しなければ、そこで止め、repositoryに対して他に何も実行しない。`issues=0`のときだけ`synapse creator-list <repo>`を実行する。期待どおりのセッションが表示されること。判断待ちだったレビューは未完了（incomplete）として表示される。そうでなければ、そこで止める。
+
+   どちらかの確認で止めたら、保存したファイルを戻す。まず、いまrepositoryにある`refs.sqlite3`とすべての`refs.sqlite3-*`ファイルを削除する。次に、手順3で保存した`refs.sqlite3`と`refs.sqlite3-*`ファイルを、移動ではなくコピーで戻す。保存したコピーはそのまま残り、古いdatabaseの隣に新しいファイルも残らない。そのうえで`synapse export`のarchiveから新しいrepositoryへ`synapse restore`で復元するか、助けを求める。この場合、`fsck`が示す`synapse repair`のヒントは当てはまらない。
+6. exportをやり直す。
+
+手作業でrepositoryをコピー・復元したときのファイル（別のコピーから持ってきた`refs.sqlite3-wal`など）なら、`fsck`を実行しないでください。SQLiteはそのファイルをエラーなしにこのdatabaseへ適用し、Refを置き換えてしまいます。代わりに、[記録が壊れたときに元へ戻す](#記録が壊れたときに元へ戻す)の壊れた`refs.sqlite3`と同じく、`synapse export`のarchiveから新しいrepositoryへ`synapse restore`します。
+
 ## 保存契約と関連資料
 
 - [生成メモの保存契約](../spec/application/creator-generation-note/v1/README.md)
@@ -203,7 +227,7 @@ completeな派生セッションを含む全件exportも失敗し、bundle出力
 
 ## 中断した提案・保留した提案を改めて判断する
 
-再起動後の未完了セッションは元の判断を再開できません。ただしProposalと3画像を検証できる場合は、画面で画像を確認・ダウンロードし、「この提案を新しいセッションでレビューする」を選べます。確認画面で新しいセッション名を入力すると、Original／Current／AI outputを引き継いだ新しいレビューが始まります。
+再起動後の未完了セッションは元の判断を再開できません。ただしProposalと3画像を検証できる場合は、画面で画像を確認・ダウンロードし、Proposalに記録された生成メモも確認したうえで、「この提案を新しいセッションでレビューする」を選べます。確認画面で新しいセッション名を入力すると、Original／Current／AI outputを引き継いだ新しいレビューが始まります。
 
 `Defer`で完了したセッションでは「保留した提案を改めて判断する」を選べます。確認画面と新しいレビュー画面では、元の生成メモ、Defer理由、画像上のメモを「参照のみ」として確認できます。新しい判断にはコピーされません。どちらの場合も元のRefと判断は変更せず、確認後に元のheadが変われば作成を拒否します。固定した元の記録を読めないときは、画面がその旨を表示します。
 
