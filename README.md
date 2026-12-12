@@ -47,9 +47,11 @@ Using a source checkout? Open the repository root and change the guide name in t
 2. Compare Current with the candidate side by side. Images with matching dimensions can also be overlaid. Enter a reason if you wish, then choose Adopt, Reject, or Defer and confirm.
 3. Once it’s recorded, ask the agent, “Read back my decision on this mural and the reason I gave.” That decision stays in the original record when you try another candidate.
 
-[![The local comparison screen with two of the sample mural images](./docs/assets/synapse-local/image-comparison.png)](./docs/assets/synapse-local/image-comparison.png)
+[![The local comparison screen with two of the sample mural images](./docs/assets/synapse-local/image-comparison.en.png)](./docs/assets/synapse-local/image-comparison.en.png)
 
-*The comparison screen with the synthetic tutorial images, captured in v1.0.0-rc.1. The interface is available in English and Japanese.*
+*The comparison screen with the synthetic tutorial images, captured in v1.6.0. The interface is available in English and Japanese.*
+
+If you record several candidates for the same Original and Current, a session page can also [show them side by side](./docs/creator_workflow.en.md#compare-several-candidates).
 
 ### Start the browser yourself
 

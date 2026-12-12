@@ -1,9 +1,18 @@
 {
   "format": 1,
   "runtime": {
-    "release": "v1.0.0-rc.1",
-    "archive_sha256": "b8b90ef1b9d34490f04f230e0d54cf3c50f834737d473ca83a9d9db64bef7b93",
-    "synapse_local_version": "synapse-local 1.0.0-rc.1"
+    "release": "v1.6.0",
+    "archive_sha256": "bc0f4bf2039410f82b2b7651a7f96184629c048a659124269683134387545473",
+    "synapse_local_version": "synapse-local 1.6.0"
+  },
+  "capture": {
+    "date": "2026-12-12",
+    "playwright": "1.63.0",
+    "chromium": "153.0.8010.12",
+    "locale": "ja-JP; files ending in .en.png use en-US",
+    "second_candidate": "The second AI output in candidate-comparison*.png is a recoloured copy of the tutorial proposal, made by the capture script.",
+    "demonstration": "Synthetic tutorial; creator-run --decision adopt records a scripted example, not a participant decision or pilot result.",
+    "archive_checksum_source": "https://github.com/howlrs/synapsegit/releases/download/v1.6.0/SHA256SUMS"
   },
   "inputs": {
     "synthetic": true,
@@ -21,7 +30,7 @@
   "captures": {
     "overview": {
       "file": "docs/assets/synapse-local/overview-hero.png",
-      "sha256": "9769d62125c0676e94734901f1b98c7cbfbed824836fba79c808e92eecc5bd6b",
+      "sha256": "7715a747ad89168def7ee400846674cdbb11895b9138e037b1c5b6864848334c",
       "dimensions": {
         "width": 1440,
         "height": 1000
@@ -29,7 +38,7 @@
     },
     "creatorSession": {
       "file": "docs/assets/synapse-local/creator-session.png",
-      "sha256": "b433672775b2ed03c014c162ac3a2e04195cf4cc5f28b937fbec47468c04ec3f",
+      "sha256": "2edd38fc98541ace75d35d6f0e91eb959650d5a4ee5f61454489028f7576db42",
       "dimensions": {
         "width": 1440,
         "height": 1100
@@ -37,7 +46,7 @@
     },
     "dashboard": {
       "file": "docs/assets/synapse-local/project-dashboard.png",
-      "sha256": "9769d62125c0676e94734901f1b98c7cbfbed824836fba79c808e92eecc5bd6b",
+      "sha256": "7715a747ad89168def7ee400846674cdbb11895b9138e037b1c5b6864848334c",
       "dimensions": {
         "width": 1440,
         "height": 1000
@@ -45,7 +54,7 @@
     },
     "decision": {
       "file": "docs/assets/synapse-local/decision-review.png",
-      "sha256": "bba84e07a5adab573a47dfaf0ceddaa44250e11ae5c424c462be89249df8b125",
+      "sha256": "8c87bb8bba7316e3cf29041a0d5cd8ef5c132452b7aab1ca74d8deadd79a85d4",
       "dimensions": {
         "width": 1440,
         "height": 1100
@@ -53,7 +62,7 @@
     },
     "importPreview": {
       "file": "docs/assets/synapse-local/import-preview.png",
-      "sha256": "2bff2100a401a2f2f2c9484bd0c87fb3ca94ef4d2b239d5ac820cc15b789bc87",
+      "sha256": "9fba2055bcf41e6a8d90c43e5200e62323c778670c17f3e77b4c5d808cc17897",
       "dimensions": {
         "width": 1440,
         "height": 1200
@@ -61,27 +70,43 @@
     },
     "comparison": {
       "file": "docs/assets/synapse-local/image-comparison.png",
-      "sha256": "70d3b57b36be2f447fe4d73da35fb3ea8c7765339c9281d089841031f67a4a69",
+      "sha256": "7e888ba7bdb4f3ad80c9104ef4e7562933bac2191ffb248486477a5afe9950a9",
       "dimensions": {
         "width": 1440,
         "height": 1000
       }
     },
+    "comparisonEnglish": {
+      "file": "docs/assets/synapse-local/image-comparison.en.png",
+      "sha256": "dcb6e128f380b212544489239c57256e0f34669ecfc2ad23ed950c2488905010",
+      "dimensions": {
+        "width": 1440,
+        "height": 1000
+      }
+    },
+    "candidates": {
+      "file": "docs/assets/synapse-local/candidate-comparison.png",
+      "sha256": "bf456d6174aab9fcc90dc5a9006111a781f5bccbfa9dd097c1c339f3fbbca59b",
+      "dimensions": {
+        "width": 1440,
+        "height": 1640
+      }
+    },
+    "candidatesEnglish": {
+      "file": "docs/assets/synapse-local/candidate-comparison.en.png",
+      "sha256": "298bb32aea049ecacb5225b14ccde0403a3e6bb61e083a3fb2c96b51df09cc81",
+      "dimensions": {
+        "width": 1440,
+        "height": 1640
+      }
+    },
     "tutorial": {
       "file": "docs/tutorial/assets/tutorial-overview.png",
-      "sha256": "9769d62125c0676e94734901f1b98c7cbfbed824836fba79c808e92eecc5bd6b",
+      "sha256": "7715a747ad89168def7ee400846674cdbb11895b9138e037b1c5b6864848334c",
       "dimensions": {
         "width": 1440,
         "height": 1000
       }
     }
-  },
-  "capture": {
-    "date": "2026-10-02",
-    "playwright": "1.63.0",
-    "chromium": "153.0.8010.12",
-    "locale": "ja-JP",
-    "demonstration": "Synthetic tutorial; creator-run --decision adopt records a scripted example, not a participant decision or pilot result.",
-    "archive_checksum_source": "https://github.com/howlrs/synapsegit/releases/download/v1.0.0-rc.1/SHA256SUMS"
   }
 }

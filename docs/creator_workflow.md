@@ -132,6 +132,12 @@ Adopt済みでも元AI outputはCurrentになりません。再利用は新し�
 一度に複数の候補を作った場合は、候補ごとにセッションを作り（同じOriginal／Currentなら「この記録から次の案を試す」、
 AIエージェントなら候補ごとの`synapse inbox put`）、1件ずつ判断します。1つのreviewで複数の候補から選ぶ機能はありません。
 
+### 複数の候補を並べて見比べる
+
+![合成した壁画のOriginalとCurrent、2件のAI outputを同じ大きさで並べた比較画面](./assets/synapse-local/candidate-comparison.png)
+
+_v1.6.0で、チュートリアルの合成画像を使って撮影しました。2件目の候補は、この撮影のために色を変えた複製です。_
+
 v1.6.0以降では、同じOriginal／Currentを記録した別のセッションがあると、セッション画面に
 「同じOriginal／Currentの候補N件を並べて比較」が表示されます。開くと、共通のOriginal／Currentと各候補のAI outputを
 同じ大きさで1つの一覧に並べて見比べられます。判断は各セッション名から開いた画面で、通常どおり採用・不採用・保留を記録します。

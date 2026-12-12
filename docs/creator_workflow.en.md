@@ -229,6 +229,12 @@ candidate and decide each one: use "try another candidate" when Original and
 Current stay the same, or one `synapse inbox put` per candidate from an AI
 agent. There is no single review that chooses among several candidates.
 
+### Compare several candidates
+
+![Original, Current, and two AI candidates of the synthetic mural shown at the same size on the comparison page](./assets/synapse-local/candidate-comparison.en.png)
+
+_Captured in v1.6.0 with the synthetic tutorial images. The second candidate is a recoloured copy made for this screenshot._
+
 Since v1.6.0, a session page shows "Compare N candidates with the
 same Original and Current" when other sessions record the same Original and
 Current. The comparison shows the shared Original and Current in the same grid
