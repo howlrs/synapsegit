@@ -211,6 +211,31 @@ OS-selected development port.
   --port 8788
 ```
 
+In builds newer than v1.5.0, `--open` opens the printed origin in the default
+browser once the server is listening. The process looks for `open` on macOS or
+`xdg-open` on Linux only in the absolute directories listed in `PATH`; empty
+and relative entries, which would mean the folder the server was started from,
+are skipped. It starts the opener directly, without a shell, with the origin as
+its only argument; the session token is never passed. The opener runs in its
+own process group, so Ctrl-C in the terminal stops the server without
+interrupting a browser that the opener started, and the server does not wait
+for the opener before serving. If the opener is missing or exits with an error,
+the process prints `Could not open a browser; open <origin> yourself.` and
+keeps serving. On other platforms `--open` always prints that line.
+
+Starting with no `--project`, `--label`, or `--import-root` (for example, just
+`synapse serve` or `synapse-local`) starts no server. In builds newer than
+v1.5.0 it prints, on stderr, what the application is for, that the project
+folder must exist and that an empty folder becomes a new project, an example
+command with `$HOME` left unexpanded that also sets `--archive-root` and
+`--open`, that `--archive-root` (an existing folder outside the project folder)
+turns on backup export and restore on the Maintenance (管理) tab, that the
+same command is needed on every start, how to add `--label`, and `--help` for
+all options. The exit status stays 1, so scripts and AI agents can
+still tell that no server started. A `--label` or `--import-root` without its
+`--project` keeps the one-line error
+`at least one --project key=path registration is required`.
+
 ### Record and revisit a Human Decision (v0.8.0)
 
 ![Decision form with rationale byte count and described Adopt, Reject, and Defer choices](../../docs/assets/synapse-local/decision-review.png)

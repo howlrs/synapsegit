@@ -60,6 +60,8 @@ report／timeline／evidence／画像を閲覧できる。プロジェクトで�
 明示確認を伴うbackground `fsck`を実行できる。incomplete sessionではcurrent creator Ref／headと推奨actionを
 表示するが、resume、cleanup、history書換えは行わない。archive listはbounded read-only API／UI（`GET /archives`、
 `--archive-root`起動flag指定時のみ有効）としてtagged v0.6.0 binaryに含まれる。
+v1.5.0より新しいbuildでは、起動時の`--open`が表示したloopback originを既定のブラウザで開き、`--project`なしの起動は
+exit code 1のまま次の操作を案内する（[CLI reference](./cli_reference.md#synapse-serve-cli)）。
 一覧外のCreator sessionは、JavaScriptを有効にした**名前でセッションを開く**から、完全一致の名前で直接開ける。
 一覧は最大200件のままで、これは検索や追加の一覧表示ではない。名前は大文字小文字を区別する1〜64文字の
 strict slugで、小文字から始まり小文字英数字とハイフンだけを使う。存在しない名前は既存のsession-not-found errorに

@@ -60,7 +60,7 @@ synapse init "$HOME/SynapseGit/demo"
 synapse serve --project "demo=$HOME/SynapseGit/demo"
 ```
 
-Open the printed URL and select the three files on the project's **Import** page. For a CLI-only walkthrough using `creator-run` to record a decision and `creator-report` to read it back, follow the [15-minute mural tutorial](./docs/tutorial/README.md).
+Open the printed URL and select the three files on the project's **Import** page. Builds newer than v1.5.0 can open it for you: add `--open` to the `synapse serve` command. For a CLI-only walkthrough using `creator-run` to record a decision and `creator-report` to read it back, follow the [15-minute mural tutorial](./docs/tutorial/README.md).
 
 ## See how a painter used it
 

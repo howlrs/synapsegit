@@ -39,7 +39,7 @@ Usage:
   synapse repair <repo> --from <archive-dir|repository|file> [--from <path>]...
   synapse export <repo> <archive-dir>
   synapse restore <archive-dir> <repo>
-  synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT]
+  synapse serve --project KEY=PATH [--label KEY=LABEL] [--archive-root PATH] [--import-root KEY=PATH] [--port PORT] [--open]
   synapse present export <repo> <output-dir> [--session <id>] [--presentation <presentation.toml>] [--public] [--locale <en|ja>] [--replace] [--target <synapse|github> | --synapse | --github]
   synapse present preview <bundle-dir>
   synapse creator-run <repo> <session> <original> <current> <ai-output> --subject <label> --creator <name> --decision <adopt|reject|defer> [--rationale <text>] [--generation-note-file <path>] [--format text|json]
